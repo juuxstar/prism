@@ -93,7 +93,7 @@
 				/>
 			</div>
 		</div>
-		<div v-if="isWorktreesMode" class="worktrees-view u-py-4 u-px-6 u-m-auto u-w-full">
+		<div v-if="isWorktreesMode" class="worktrees-view u-py-4 u-px-6 u-m-auto u-w-full" :class="{ 'worktrees-view-split' : splitWorktreeList }">
 			<section class="worktrees-panel">
 				<div class="worktrees-panel-header u-flex u-items-center u-justify-between u-gap-3">
 					<div>
@@ -131,7 +131,17 @@
 					</div>
 				</div>
 				<div v-else-if="hasWorktreeParent" class="worktree-list">
-					<div v-for="row in worktreeRows" :key="row.checkout.path" class="worktree-row">
+					<div
+						v-for="row in worktreeRows"
+						:key="row.checkout.path"
+						class="worktree-row worktree-row-openable"
+						role="button"
+						tabindex="0"
+						:title="`Show local changes in ${row.checkout.label}`"
+						@click="openWorktree($event, row.checkout.path)"
+						@keydown.enter.self="$emit('open-worktree', row.checkout.path)"
+						@keydown.space.self.prevent="$emit('open-worktree', row.checkout.path)"
+					>
 						<div class="u-min-w-0">
 							<div class="u-fs-14 u-fw-600 u-text-primary u-truncate">{{ row.checkout.label }}</div>
 							<div v-if="row.displayPath" class="worktree-path u-fs-12 u-font-mono u-text-tertiary u-truncate" :title="row.checkout.hostPath || row.checkout.path">
@@ -159,14 +169,14 @@
 										<template v-else>Pull {{ row.checkout.behindCount }} commit{{ row.checkout.behindCount === 1 ? '' : 's' }}</template>
 									</button>
 									<button
-										v-if="canRestoreWorktree(row.checkout)"
+										v-if="canResetWorktree(row.checkout)"
 										class="worktree-reset u-fs-11 u-fw-600"
 										:disabled="resettingWorktreePath === row.checkout.path"
-										:title="`Restore ${row.checkout.label} from origin/dev`"
+										:title="`Reset the ${row.checkout.label} worktree to its ${row.checkout.label} branch at origin/dev`"
 										@click="resetWorktree(row.checkout)"
 									>
 										<span v-if="resettingWorktreePath === row.checkout.path" class="async-loader"></span>
-										<template v-else>Restore</template>
+										<template v-else>Reset</template>
 									</button>
 								</div>
 							</div>
@@ -225,6 +235,9 @@ const MERGE_HIDDEN_LABELS = new Set([ 'ready to merge' ]);
 
 const TEAM_GREEK: Record<string, string> = { alpha : 'α', beta : 'β', gamma : 'γ' };
 
+/** Row count above which the worktree list flows into two columns, when the window is wide enough for them. */
+const WORKTREE_SPLIT_THRESHOLD = 8;
+
 /** Placeholder bar widths (px) for the loading worktree rows; varied so the skeleton does not read as a table. */
 const WORKTREE_SKELETON_ROWS = [
 	{ label : 132, path : 214, branch : 148, pr : 244 },
@@ -241,7 +254,9 @@ const SECTION_LABELS: Record<string, { add: string; remove: string[] }> = {
 };
 
 /** Main board layout that categorizes PRs into columns and handles drag-and-drop reordering. */
-@Component({ emits : [ 'create-pr', 'api-error', 'show-error', 'prs-changed', 'open-pr', 'checkout-status-changed' ] })
+@Component({
+	emits : [ 'create-pr', 'api-error', 'show-error', 'prs-changed', 'open-pr', 'open-worktree', 'checkout-status-changed' ],
+})
 export default class PrBoard extends Vue {
 
 	@Prop({ required : true }) readonly allPrs!: any[];
@@ -284,6 +299,14 @@ export default class PrBoard extends Vue {
 
 	get worktreeWorkspacePath(): string {
 		return this.checkoutStatus?.hostWorkspaceDir || this.checkoutStatus?.workspaceDir || '';
+	}
+
+	/**
+	 * Long lists are what actually outgrow the viewport, so the split keys off the row count rather than the
+	 * window height: at this many worktrees a single column overflows every realistic window anyway.
+	 */
+	get splitWorktreeList(): boolean {
+		return this.worktreeRows.length > WORKTREE_SPLIT_THRESHOLD;
 	}
 
 	get worktreeRows(): WorktreeRow[] {
@@ -492,6 +515,18 @@ export default class PrBoard extends Vue {
 		}
 	}
 
+	/**
+	 * The row opens its worktree, but it also hosts its own buttons. A click that started on one of those belongs
+	 * to the button, including while it sits disabled mid-request — Safari and Firefox still bubble that click to
+	 * the row, where `.stop` on the button can no longer intercept it, and the row would navigate away.
+	 */
+	openWorktree(event: MouseEvent, worktreePath: string): void {
+		if ((event.target as HTMLElement | null)?.closest('button')) {
+			return;
+		}
+		this.$emit('open-worktree', worktreePath);
+	}
+
 	openWorktreePullRequest(pr: any): void {
 		const match  = pr?.repository_url?.match(/repos\/([^/]+)\/([^/]+)/);
 		const number = Number(pr?.number);
@@ -519,12 +554,15 @@ export default class PrBoard extends Vue {
 		return `↑ ${checkout.aheadCount} ahead · ↓ ${checkout.behindCount} behind`;
 	}
 
-	canRestoreWorktree(checkout: GitCheckout): boolean {
+	canResetWorktree(checkout: GitCheckout): boolean {
 		return checkout.branch !== checkout.label;
 	}
 
 	async resetWorktree(checkout: GitCheckout): Promise<void> {
-		if (!window.confirm(`Restore ${checkout.label} to its ${checkout.label} branch at the latest origin/dev? This permanently discards all uncommitted changes, including unstaged files.`)) {
+		if (this.resettingWorktreePath === checkout.path) {
+			return;
+		}
+		if (!window.confirm(`Reset the ${checkout.label} worktree to its ${checkout.label} branch at the latest origin/dev? This permanently discards all uncommitted changes, including unstaged files.`)) {
 			return;
 		}
 
@@ -541,6 +579,9 @@ export default class PrBoard extends Vue {
 	}
 
 	async pullWorktree(checkout: GitCheckout): Promise<void> {
+		if (this.pullingWorktreePath === checkout.path) {
+			return;
+		}
 		this.pullingWorktreePath = checkout.path;
 		try {
 			this.$emit('checkout-status-changed', await pullWorktreeBranch(checkout.path));
@@ -645,6 +686,20 @@ interface WorktreeRow {
 	border-bottom: 1px solid var(--border);
 }
 
+.worktree-row-openable {
+	cursor: pointer;
+	transition: background var(--transition);
+}
+
+.worktree-row-openable:hover {
+	background: var(--bg-tertiary);
+}
+
+.worktree-row-openable:focus-visible {
+	outline: 2px solid var(--accent-blue);
+	outline-offset: -2px;
+}
+
 .worktree-row + .worktree-row {
 	border-top: 1px solid var(--border);
 }
@@ -660,6 +715,31 @@ interface WorktreeRow {
 	.worktree-row {
 		grid-template-columns: minmax(0, 1fr);
 	}
+}
+
+/*
+ * Short viewports have width to spare, so flow the list into two balanced columns rather than scrolling it.
+ * `columns` takes the second column only when both still clear its width, so narrow windows stay single-column
+ * on their own without a second breakpoint; the rows stack internally to fit the halved width.
+ */
+/*
+ * A long list has width to spare, so flow it into balanced columns rather than one tall scroll. `columns` takes
+ * the highest count whose columns all still clear the stated width, stepping 3 -> 2 -> 1 as the window narrows
+ * (at ~1490px and ~1010px here), so the whole ladder needs no breakpoints; rows stack to fit the split width.
+ */
+.worktrees-view-split {
+	max-width: 2000px;
+}
+
+.worktrees-view-split .worktree-list {
+	columns: 3 480px;
+	column-gap: 0;
+	column-rule: 1px solid var(--border);
+}
+
+.worktrees-view-split .worktree-row {
+	grid-template-columns: minmax(0, 1fr);
+	break-inside: avoid;
 }
 
 .worktree-workspace-path {

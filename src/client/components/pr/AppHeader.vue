@@ -1,48 +1,49 @@
 <template>
-	<header class="header u-flex u-items-center u-justify-between u-py-3-5 u-px-6 u-flex-shrink-0 u-sticky u-top-0 u-z-100">
-		<div class="header-left u-flex u-items-center u-gap-3">
+	<header class="header u-flex u-items-center u-justify-between u-py-3-5 u-px-6 u-flex-shrink-0 u-sticky u-top-0 u-z-100 u-gap-4">
+		<div class="header-left u-flex u-items-center u-gap-3 u-min-w-0 u-flex-1">
 			<img class="logo" src="/icons/prism.svg" alt="" width="36" height="36" />
 			<h1 class="title u-m-0 u-fs-18 u-fw-600 u-text-primary">PRism</h1>
 			<select class="repo-select u-fs-13 u-truncate u-ml-4" :value="currentRepo" @change="onRepoChange">
 				<option value="">All repositories</option>
 				<option v-for="repo in repos" :key="repo" :value="repo">{{ repo }}</option>
 			</select>
-			<div class="type-filters u-flex u-items-center u-gap-0-5 u-ml-4 u-p-0-5">
+		</div>
+		<!-- Sized to the switch alone, so the equal side columns centre it exactly, as the pull request view's tabs are. -->
+		<div class="header-center u-flex u-items-center u-justify-center">
+			<div class="type-filters u-flex u-items-center u-gap-0-5 u-p-0-5">
 				<button class="type-filter-btn" :class="{ active : currentTypeFilter === 'ready' }" @click="$emit('set-type-filter', 'ready')">Ready</button>
 				<button class="type-filter-btn" :class="{ active : currentTypeFilter === 'draft' }" @click="$emit('set-type-filter', 'draft')">Draft</button>
 				<button class="type-filter-btn" :class="{ active : currentTypeFilter === 'worktrees' }" @click="$emit('set-type-filter', 'worktrees')">Worktrees</button>
 			</div>
-			<button
-				v-if="user"
-				class="btn-refresh u-flex u-items-center u-justify-center u-ml-2"
-				:class="{ spinning : refreshing }"
-				title="Refresh"
-				@click="$emit('refresh')"
-				v-html="refreshBtnHtml"
-			></button>
 		</div>
-		<div class="header-right u-flex u-items-center u-gap-3">
-			<pinned-pr-bar v-if="user" align="right" @open-pr="$emit('open-pr', $event)" />
-			<select class="repo-select u-fs-13 u-truncate" :value="selectedTeam" @change="onTeamChange">
-				<option value="alpha">Alpha Team</option>
-				<option value="beta">Beta Team</option>
-				<option value="gamma">Gamma Team</option>
-			</select>
-			<settings-popup v-if="user" :user="settingsUser" @logout="$emit('logout')" />
+		<!-- Refresh leads this column, so it sits beside the switch without counting towards its centring. -->
+		<div class="header-right u-flex u-items-center u-justify-between u-gap-3 u-flex-1">
+			<div class="header-tabs-aside u-flex u-items-center u-gap-2">
+				<header-refresh-button v-if="user" :refreshing="refreshing" :background="backgroundRefreshing" subject="pull requests" @refresh="$emit('refresh')" />
+			</div>
+			<div class="header-right-end u-flex u-items-center u-gap-3">
+				<pinned-pr-bar v-if="user" align="right" @open-pr="$emit('open-pr', $event)" />
+				<select class="repo-select u-fs-13 u-truncate" :value="selectedTeam" @change="onTeamChange">
+					<option value="alpha">Alpha Team</option>
+					<option value="beta">Beta Team</option>
+					<option value="gamma">Gamma Team</option>
+				</select>
+				<settings-popup v-if="user" :user="settingsUser" @logout="$emit('logout')" />
+			</div>
 		</div>
 	</header>
 </template>
 
 <script lang="ts">
-import PinnedPrBar   from '@/components/pr/PinnedPrBar.vue';
-import SettingsPopup from '@/components/pr/SettingsPopup.vue';
-import { iconSvg }   from '@/lib/icons';
+import HeaderRefreshButton from '@/components/pr/HeaderRefreshButton.vue';
+import PinnedPrBar         from '@/components/pr/PinnedPrBar.vue';
+import SettingsPopup       from '@/components/pr/SettingsPopup.vue';
 
 import { Component, Prop, Vue } from 'vue-facing-decorator';
 
 /** Top navigation bar with repo/team selectors, type filters, pinned PRs, refresh, and user info. */
 @Component({
-	components : { PinnedPrBar, SettingsPopup },
+	components : { HeaderRefreshButton, PinnedPrBar, SettingsPopup },
 	emits      : [ 'set-type-filter', 'set-repo', 'set-team', 'refresh', 'logout', 'open-pr' ],
 })
 export default class AppHeader extends Vue {
@@ -53,11 +54,8 @@ export default class AppHeader extends Vue {
 	@Prop({ required : true }) readonly currentTypeFilter!: string;
 	@Prop({ required : true }) readonly selectedTeam!: string;
 	@Prop({ required : true }) readonly refreshing!: boolean;
+	@Prop({ default : false }) readonly backgroundRefreshing!: boolean;
 	/** Board data counter — lets the pinned strip pick up check state the board already refreshed. */
-
-	get refreshBtnHtml(): string {
-		return iconSvg('refresh', 14);
-	}
 
 	get settingsUser(): { login: string; avatar_url?: string } | null {
 		if (!this.user) {
@@ -97,16 +95,18 @@ html[data-color-scheme="light"] .header {
 		gap: var(--u-2);
 	}
 
+	/* Equal thirds cannot wrap, so each group takes its own width and the centre one wraps under the left. */
 	.header-left,
-	.header-right {
+	.header-center,
+	.header-right,
+	.header-right-end {
+		flex: 0 1 auto;
 		flex-wrap: wrap;
 		gap: var(--u-2);
 		min-width: 0;
 	}
 
-	.header-left .repo-select,
-	.header-left .type-filters,
-	.header-left .btn-refresh {
+	.header-left .repo-select {
 		margin-left: 0;
 	}
 }
@@ -176,26 +176,5 @@ html[data-color-scheme="light"] .header {
 .type-filter-btn.active {
 	color: var(--text-primary);
 	background: var(--bg-tertiary);
-}
-
-.btn-refresh {
-	background: none;
-	border: 1px solid var(--border);
-	color: var(--text-secondary);
-	width: 32px;
-	height: 32px;
-	border-radius: var(--radius-sm);
-	cursor: pointer;
-	transition: all var(--transition);
-}
-
-.btn-refresh:hover {
-	color: var(--text-primary);
-	border-color: var(--border-hover);
-	background: var(--bg-tertiary);
-}
-
-.btn-refresh.spinning svg {
-	animation: spin 0.8s linear infinite;
 }
 </style>

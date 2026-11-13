@@ -33,6 +33,8 @@ export const detailedChecks = new EntityStore<CheckRunDetail[]>('detailedChecks'
 export const repoLabels     = new EntityStore<RepoLabel[]>('repoLabels', LABELS_TTL_MS);
 /** Keyed by the commit pair it was computed from, which fixes the answer for good — no version, no TTL. */
 export const mergeBases     = new EntityStore<string>('mergeBases');
+/** Keyed by the head commit and the default branch's name; that branch's tip moves unseen, hence the TTL. */
+export const behindCounts   = new EntityStore<number | null>('behindCounts', DETAIL_TTL_MS);
 
 /** Board card data, keyed by GitHub's global pull request id and versioned by the PR's `updated_at`. */
 export const prStats        = new EntityStore<PRStats>('prStats');
@@ -42,7 +44,7 @@ export const prChecks       = new EntityStore<ChecksSummary>('prChecks');
 
 const ALL_STORES = [
 	prDetails, prFiles, reviewComments, issueComments, reviewDecision, viewedState, detailedChecks,
-	repoLabels, mergeBases, prStats, prMergeability, prBotCounts, prChecks,
+	repoLabels, mergeBases, behindCounts, prStats, prMergeability, prBotCounts, prChecks,
 ];
 
 /** Identity of a pull request across every collection that is keyed by one. */

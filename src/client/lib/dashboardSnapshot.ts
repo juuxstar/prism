@@ -1,3 +1,4 @@
+import type { GitWorkspaceStatus }               from '@/lib/api/gitCheckoutClient';
 import type { AccessibleRepo, CardDataSnapshot } from '@/lib/api/githubClient';
 import GitHubClient                              from '@/lib/api/githubClient';
 
@@ -21,17 +22,19 @@ export function readDashboardSnapshot(): DashboardSnapshot | null {
 	}
 }
 
-export function writeDashboardSnapshot(user: any, accessibleRepos: AccessibleRepo[], prs: any[]): void {
+export function writeDashboardSnapshot(board: DashboardBoard): void {
+	const { user, accessibleRepos, prs, checkoutStatus, worktreePRs } = board;
 	if (!user?.login) {
 		return;
 	}
 	const snapshot: DashboardSnapshot = {
-		savedAt  : Date.now(),
-		user     : { login : user.login, name : user.name, avatar_url : user.avatar_url },
+		savedAt     : Date.now(),
+		user        : { login : user.login, name : user.name, avatar_url : user.avatar_url },
 		accessibleRepos,
-		// The body is the one large field a search result carries, and no board card renders it.
-		prs      : prs.map(({ body: _body, ...pr }) => pr),
-		cardData : GitHubClient.snapshotCardData(prs),
+		prs         : prs.map(withoutBody),
+		cardData    : GitHubClient.snapshotCardData(prs),
+		checkoutStatus,
+		worktreePRs : worktreePRs.map(withoutBody),
 	};
 	try {
 		localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
@@ -48,6 +51,11 @@ export function clearDashboardSnapshot(): void {
 	catch {
 		// Nothing to clear when storage is unavailable.
 	}
+}
+
+/** The body is the one large field a search result carries, and neither the board nor the worktrees render it. */
+function withoutBody({ body: _body, ...pr }: any): any {
+	return pr;
 }
 
 function isDashboardSnapshot(value: any): value is DashboardSnapshot {
@@ -67,4 +75,15 @@ export interface DashboardSnapshot {
 	accessibleRepos: AccessibleRepo[];
 	prs: any[];
 	cardData: CardDataSnapshot;
+	/** Absent from snapshots saved before the Worktrees view was cached. */
+	checkoutStatus?: GitWorkspaceStatus | null;
+	worktreePRs?: any[];
+}
+
+export interface DashboardBoard {
+	user: any;
+	accessibleRepos: AccessibleRepo[];
+	prs: any[];
+	checkoutStatus: GitWorkspaceStatus | null;
+	worktreePRs: any[];
 }

@@ -2,13 +2,6 @@ import type { PRFile } from '@/lib/api/githubClient';
 
 const STORAGE_PREFIX = 'prism.localViewed.v1';
 
-export interface LocalViewedScope {
-	owner: string;
-	repo: string;
-	prNumber: number;
-	headSha: string;
-}
-
 export function loadLocalViewedFiles(scope: LocalViewedScope, files: PRFile[]): Record<string, string> {
 	const viewed: Record<string, string> = {};
 	for (const file of files) {
@@ -32,13 +25,18 @@ export function setLocalFileViewed(scope: LocalViewedScope, file: PRFile, state:
 function storageKey(scope: LocalViewedScope, file: PRFile): string {
 	return [
 		STORAGE_PREFIX,
-		encodePart(scope.owner),
-		encodePart(scope.repo),
-		String(scope.prNumber),
+		...scopeParts(scope),
 		encodePart(scope.headSha),
 		encodePart(file.filename),
 		diffFingerprint(file),
 	].join(':');
+}
+
+/** A pull request's marks keep the key layout they always had; a worktree's are keyed by its path instead. */
+function scopeParts(scope: LocalViewedScope): string[] {
+	return 'worktreePath' in scope
+		? [ 'worktree', encodePart(scope.worktreePath) ]
+		: [ encodePart(scope.owner), encodePart(scope.repo), String(scope.prNumber) ];
 }
 
 function diffFingerprint(file: PRFile): string {
@@ -64,4 +62,18 @@ function hashString(value: string): string {
 		hash  = Math.imul(hash, 16777619);
 	}
 	return (hash >>> 0).toString(36);
+}
+
+export type LocalViewedScope = PullRequestViewedScope | WorktreeViewedScope;
+
+interface PullRequestViewedScope {
+	owner: string;
+	repo: string;
+	prNumber: number;
+	headSha: string;
+}
+
+interface WorktreeViewedScope {
+	worktreePath: string;
+	headSha: string;
 }

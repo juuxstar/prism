@@ -1,35 +1,36 @@
-import hljs       from 'highlight.js/lib/core';
-import bash       from 'highlight.js/lib/languages/bash';
-import c          from 'highlight.js/lib/languages/c';
-import cpp        from 'highlight.js/lib/languages/cpp';
-import csharp     from 'highlight.js/lib/languages/csharp';
-import css        from 'highlight.js/lib/languages/css';
-import diff       from 'highlight.js/lib/languages/diff';
-import dockerfile from 'highlight.js/lib/languages/dockerfile';
-import go         from 'highlight.js/lib/languages/go';
-import graphql    from 'highlight.js/lib/languages/graphql';
-import java       from 'highlight.js/lib/languages/java';
-import javascript from 'highlight.js/lib/languages/javascript';
-import json       from 'highlight.js/lib/languages/json';
-import kotlin     from 'highlight.js/lib/languages/kotlin';
-import less       from 'highlight.js/lib/languages/less';
-import lua        from 'highlight.js/lib/languages/lua';
-import markdown   from 'highlight.js/lib/languages/markdown';
-import perl       from 'highlight.js/lib/languages/perl';
-import php        from 'highlight.js/lib/languages/php';
-import python     from 'highlight.js/lib/languages/python';
-import ruby       from 'highlight.js/lib/languages/ruby';
-import rust       from 'highlight.js/lib/languages/rust';
-import scss       from 'highlight.js/lib/languages/scss';
-import shell      from 'highlight.js/lib/languages/shell';
-import sql        from 'highlight.js/lib/languages/sql';
-import swift      from 'highlight.js/lib/languages/swift';
-import typescript from 'highlight.js/lib/languages/typescript';
-import xml        from 'highlight.js/lib/languages/xml';
-import yaml       from 'highlight.js/lib/languages/yaml';
+import type { LanguageFn, Mode } from 'highlight.js';
+import hljs                      from 'highlight.js/lib/core';
+import bash                      from 'highlight.js/lib/languages/bash';
+import c                         from 'highlight.js/lib/languages/c';
+import cpp                       from 'highlight.js/lib/languages/cpp';
+import csharp                    from 'highlight.js/lib/languages/csharp';
+import css                       from 'highlight.js/lib/languages/css';
+import diff                      from 'highlight.js/lib/languages/diff';
+import dockerfile                from 'highlight.js/lib/languages/dockerfile';
+import go                        from 'highlight.js/lib/languages/go';
+import graphql                   from 'highlight.js/lib/languages/graphql';
+import java                      from 'highlight.js/lib/languages/java';
+import javascript                from 'highlight.js/lib/languages/javascript';
+import json                      from 'highlight.js/lib/languages/json';
+import kotlin                    from 'highlight.js/lib/languages/kotlin';
+import less                      from 'highlight.js/lib/languages/less';
+import lua                       from 'highlight.js/lib/languages/lua';
+import markdown                  from 'highlight.js/lib/languages/markdown';
+import perl                      from 'highlight.js/lib/languages/perl';
+import php                       from 'highlight.js/lib/languages/php';
+import python                    from 'highlight.js/lib/languages/python';
+import ruby                      from 'highlight.js/lib/languages/ruby';
+import rust                      from 'highlight.js/lib/languages/rust';
+import scss                      from 'highlight.js/lib/languages/scss';
+import shell                     from 'highlight.js/lib/languages/shell';
+import sql                       from 'highlight.js/lib/languages/sql';
+import swift                     from 'highlight.js/lib/languages/swift';
+import typescript                from 'highlight.js/lib/languages/typescript';
+import xml                       from 'highlight.js/lib/languages/xml';
+import yaml                      from 'highlight.js/lib/languages/yaml';
 
-hljs.registerLanguage('typescript', typescript);
-hljs.registerLanguage('javascript', javascript);
+hljs.registerLanguage('typescript', withSubstitutionRegexes(typescript));
+hljs.registerLanguage('javascript', withSubstitutionRegexes(javascript));
 hljs.registerLanguage('python', python);
 hljs.registerLanguage('go', go);
 hljs.registerLanguage('rust', rust);
@@ -112,13 +113,15 @@ const EXT_MAP: Record<string, string> = {
 };
 
 const FILENAME_MAP: Record<string, string> = {
-	'Dockerfile' : 'dockerfile',
-	'Makefile'   : 'bash',
-	'.gitignore' : 'bash',
-	'.env'       : 'bash',
-	'.bashrc'    : 'bash',
-	'.zshrc'     : 'bash',
+	'Makefile'      : 'bash',
+	'.gitignore'    : 'bash',
+	'.dockerignore' : 'bash',
+	'.env'          : 'bash',
+	'.bashrc'       : 'bash',
+	'.zshrc'        : 'bash',
 };
+
+const DOCKERFILE_RE = /^(docker|container)file(\..+)?$/i;
 
 const MAX_LINES = 10000;
 
@@ -126,6 +129,11 @@ export function getLanguage(filename: string): string | undefined {
 	const base = filename.split('/').pop() || '';
 	if (FILENAME_MAP[base]) {
 		return FILENAME_MAP[base];
+	}
+	// Variants carry their purpose as a suffix (Dockerfile.dev, Dockerfile.prod) rather than an
+	// extension, and Podman's Containerfile is the same format under another name.
+	if (DOCKERFILE_RE.test(base)) {
+		return 'dockerfile';
 	}
 	const dotIdx = base.lastIndexOf('.');
 	if (dotIdx === -1) {
@@ -200,4 +208,57 @@ function splitHighlightedLines(html: string): string[] {
 			current += parts[i];
 		}
 	}
+}
+
+/**
+ * Teaches a JavaScript-family grammar to recognise regex literals inside a template literal's
+ * `${…}`.
+ *
+ * highlight.js leaves regexes out of substitutions on purpose (highlightjs/highlight.js#3288), since
+ * `${a / b}` would otherwise read as the start of a regex. The cost is that a regex containing a
+ * quote, such as `${value.replace(/'/g, "''")}`, reads as a `/` followed by a string that never
+ * closes, and everything after it renders as one string. The mode added here only begins where a
+ * regex can stand (after an opening bracket, a comma or an operator, never after an operand) and
+ * cannot span lines, so division keeps reading as division.
+ */
+function withSubstitutionRegexes(factory: LanguageFn): LanguageFn {
+	return api => {
+		const language    = factory(api);
+		const regex: Mode = {
+			scope    : 'regexp',
+			begin    : /(?<=[(,=:[!&|?{}]\s*)\/(?![/*])/,
+			end      : /\/[dgimsuvy]*/,
+			illegal  : /\n/,
+			contains : [
+				api.BACKSLASH_ESCAPE,
+				{ begin : /\[/, end : /\]/, relevance : 0, illegal : /\n/, contains : [ api.BACKSLASH_ESCAPE ] },
+			],
+		};
+
+		const seen = new Set<Mode>();
+		visit(language);
+		return language;
+
+		function visit(mode: Mode) {
+			if (seen.has(mode)) {
+				return;
+			}
+			seen.add(mode);
+
+			const children = [ ...(mode.contains ?? []), ...(mode.variants ?? []), mode.starts ];
+			for (const child of children) {
+				if (child && typeof child === 'object') {
+					visit(child);
+				}
+			}
+
+			// The substitution itself and the brace-pairing mode nested in it, which keeps a `}`
+			// inside the expression from ending the substitution early.
+			const isSubstitution = mode.className === 'subst' && String(mode.begin) === '\\$\\{';
+			const isBracePair    = String(mode.begin) === '/\\{/' && mode.contains?.includes('self');
+			if ((isSubstitution || isBracePair) && !mode.contains?.includes(regex)) {
+				mode.contains?.push(regex);
+			}
+		}
+	};
 }

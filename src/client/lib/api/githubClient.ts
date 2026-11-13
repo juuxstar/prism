@@ -2,8 +2,8 @@ import type { BlobTarget }                  from '@/lib/store/blobCache';
 import { clearBlobs, peekBlob, storeBlob }  from '@/lib/store/blobCache';
 import type { ReviewDecision, ViewedState } from '@/lib/store/prStore';
 import {
-	clearStores, detailedChecks, issueComments, mergeBases, prBotCounts, prChecks, prDetails, prFiles, prKey, prMergeability, prStats, repoKey,
-	repoLabels, reviewComments, reviewDecision, viewedState
+	behindCounts, clearStores, detailedChecks, issueComments, mergeBases, prBotCounts, prChecks, prDetails, prFiles, prKey, prMergeability, prStats,
+	repoKey, repoLabels, reviewComments, reviewDecision, viewedState
 } from '@/lib/store/prStore';
 
 // GraphQL field aliases let one request resolve many pull requests at once. 20 keeps a batch inside GitHub's
@@ -820,8 +820,21 @@ class GitHubAPI {
 	 * This endpoint is required for stacked pull requests and also supports ordinary
 	 * pull requests. A pending result includes a UUID that should be polled through
 	 * GitHub's dedicated async-merge result endpoint.
+	 *
+	 * With `bypassRules`, the merge skips what the signed-in user may skip, as GitHub's own "merge without
+	 * waiting for requirements" checkbox does. That takes two routes, because GitHub keeps two kinds of rule:
+	 * classic branch protection yields to an admin only on the synchronous endpoint (the `gh pr merge --admin`
+	 * route), and `bypass_rules` on the async endpoint covers rulesets alone. So the synchronous merge goes
+	 * first, and only when it is refused does the async one follow. Either goes in directly: queueing it would
+	 * hand it back to the rules it is meant to skip.
 	 */
-	async mergePullRequestSquash(owner: string, repo: string, number: number): Promise<AsyncMergeResult> {
+	async mergePullRequestSquash(owner: string, repo: string, number: number, bypassRules = false): Promise<AsyncMergeResult> {
+		if (bypassRules) {
+			const merged = await this.mergePullRequestSquashAsAdmin(owner, repo, number);
+			if (merged) {
+				return merged;
+			}
+		}
 		const response = await fetch(`${this.apiBase}/repos/${owner}/${repo}/pulls/${number}/merge-async`, {
 			method  : 'PUT',
 			headers : {
@@ -829,7 +842,11 @@ class GitHubAPI {
 				'Accept'        : 'application/vnd.github+json',
 				'Content-Type'  : 'application/json',
 			},
-			body : JSON.stringify({ merge_method : 'squash', merge_action : 'default' }),
+			body : JSON.stringify({
+				merge_method : 'squash',
+				merge_action : bypassRules ? 'direct_merge' : 'default',
+				bypass_rules : bypassRules,
+			}),
 		});
 		const body = await response.json().catch(() => ({}) as any);
 		if (!response.ok && response.status !== 409) {
@@ -840,6 +857,32 @@ class GitHubAPI {
 			throw apiError(formatGithubRestErrorMessage(response.status, body), { status : response.status });
 		}
 		return body;
+	}
+
+	/**
+	 * Squash-merge through the synchronous endpoint, which lets a repository admin past classic branch protection
+	 * when it is not enforced for admins. Returns null when GitHub refuses the merge, so the caller can try the
+	 * async endpoint's ruleset bypass instead.
+	 */
+	private async mergePullRequestSquashAsAdmin(owner: string, repo: string, number: number): Promise<AsyncMergeResult | null> {
+		const response = await fetch(`${this.apiBase}/repos/${owner}/${repo}/pulls/${number}/merge`, {
+			method  : 'PUT',
+			headers : {
+				'Authorization' : this.getAuthHeader(),
+				'Accept'        : 'application/vnd.github+json',
+				'Content-Type'  : 'application/json',
+			},
+			body : JSON.stringify({ merge_method : 'squash' }),
+		});
+		if (response.status === 401) {
+			this.clear();
+			throw apiError('Session expired. Please sign in again.', { status : 401 });
+		}
+		if (!response.ok) {
+			return null;
+		}
+		const body = await response.json().catch(() => ({}) as any);
+		return body.merged === false ? null : { status : 'merged', details : { sha : body.sha } };
 	}
 
 	/** Get the current result of an accepted asynchronous pull-request merge. */
@@ -905,6 +948,30 @@ class GitHubAPI {
 		}
 		const merged = { ...record.data, ...fields };
 		prDetails.set(key, merged, { version : String(merged.updated_at ?? record.version) });
+	}
+
+	/**
+	 * Merge `head` into the branch `base` on GitHub itself, with no local checkout involved. Returns the merge
+	 * commit's sha, or null when `base` already has everything `head` does. A conflict changes nothing.
+	 */
+	async mergeBranch(owner: string, repo: string, base: string, head: string): Promise<string | null> {
+		try {
+			const response = await this.apiRequest(`/repos/${owner}/${repo}/merges`, {
+				method : 'POST',
+				body   : JSON.stringify({ base, head }),
+			});
+			if (response.status === 204) {
+				return null;
+			}
+			const commit = await response.json().catch(() => null);
+			return typeof commit?.sha === 'string' ? commit.sha : null;
+		}
+		catch (error: any) {
+			if (error?.status === 409) {
+				throw apiError(`Merging ${head} into ${base} conflicts; resolve it in a local checkout instead`, { status : 409 });
+			}
+			throw error;
+		}
 	}
 
 	/** Toggle draft state via GraphQL (REST PATCH does not support draft transitions). */
@@ -982,6 +1049,22 @@ class GitHubAPI {
 				return { data : typeof sha === 'string' ? sha : '' };
 			},
 		});
+	}
+
+	/**
+	 * Commits on `branch` that `headSha` does not have yet — what a pull request still has to merge in from its
+	 * default branch, worked out by GitHub so it needs no local checkout. Null when the comparison cannot be read.
+	 */
+	async fetchCommitsBehind(owner: string, repo: string, branch: string, headSha: string, forceRefresh = false): Promise<number | null> {
+		return behindCounts.read({
+			key   : `${repoKey(owner, repo)}:${branch}...${headSha}`,
+			force : forceRefresh,
+			fetch : async () => {
+				// One commit per page: only the counts are wanted, and the commit list is the bulk of the response.
+				const data = await this.apiFetch(`/repos/${owner}/${repo}/compare/${encodeURIComponent(branch)}...${headSha}?per_page=1`, STORE_FETCH_OPTIONS);
+				return { data : typeof data?.behind_by === 'number' ? data.behind_by : null };
+			},
+		}).catch(() => null);
 	}
 
 	async fetchFileContentBase64(owner: string, repo: string, path: string, ref: string): Promise<string> {

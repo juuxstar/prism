@@ -35,9 +35,19 @@
 								:class="checkoutBadgeClass"
 								:title="checkoutBadgeTitle"
 								>{{ checkoutBadgeText }}</span>
+							<a
+								v-if="cursorCheckoutHref && activeTab !== 'overview'"
+								:href="cursorCheckoutHref"
+								class="pr-detail-open-cursor-btn u-inline-flex u-items-center u-justify-center u-flex-shrink-0 u-gap-1-5 u-whitespace-nowrap"
+								:title="'Open ' + cursorTargetPath + ' in Cursor'"
+							>
+								<span class="u-flex u-items-center u-justify-center" aria-hidden="true" v-html="$icon('externalLink', 14)"></span>
+								<span>Open in Cursor</span>
+							</a>
 						</div>
 					</div>
-					<div class="pr-detail-header-center u-flex u-items-center u-justify-center u-flex-1">
+					<!-- Sized to the tab bar alone, so the equal side columns centre it exactly. -->
+					<div class="pr-detail-header-center u-flex u-items-center u-justify-center">
 						<pr-detail-tab-bar
 							:active-tab="activeTab"
 							:show-local-files-tab="hasLocalCheckout"
@@ -47,69 +57,54 @@
 							:reviewed-count="reviewedCount"
 							@switch-tab="switchTab"
 						/>
-						<button
-							v-if="showMarkWhitespaceViewedButton"
-							type="button"
-							class="pr-whitespace-viewed-btn has-tooltip u-inline-flex u-items-center u-gap-1 u-ml-2 u-cursor-pointer u-whitespace-nowrap u-relative"
-							:data-tooltip="whitespaceViewedBtnTooltip"
-							:disabled="markingWhitespaceViewed"
-							@click="openWhitespaceViewedConfirm"
-						>
-							Whitespace&rarr;viewed ({{ whitespaceOnlyUnviewedCount }})
-						</button>
 					</div>
-					<div class="pr-detail-header-right u-flex u-items-center u-gap-3 u-flex-1 u-justify-end">
-						<button
-							type="button"
-							class="pr-detail-pin-btn u-inline-flex u-items-center u-justify-center u-cursor-pointer"
-							:class="{ pinned : prPinned }"
-							:title="prPinned ? 'Unpin this pull request from the header' : 'Pin this pull request to the header'"
-							:aria-label="prPinned ? 'Unpin pull request #' + routeBackedPrNumber + ' from the header' : 'Pin pull request #' + routeBackedPrNumber + ' to the header'"
-							:aria-pressed="prPinned"
-							@click="toggleCurrentPrPin"
-						>
-							<span class="u-flex u-items-center u-justify-center" aria-hidden="true" v-html="$icon('pin', 14)"></span>
-						</button>
-						<pinned-pr-bar align="right" @open-pr="openPinnedPr" />
-						<a
-							v-if="cursorCheckoutHref && activeTab !== 'overview'"
-							:href="cursorCheckoutHref"
-							class="pr-detail-open-cursor-btn u-inline-flex u-items-center u-justify-center u-gap-1-5 u-whitespace-nowrap"
-							:title="'Open ' + cursorTargetPath + ' in Cursor'"
-						>
-							<span class="u-flex u-items-center u-justify-center" aria-hidden="true" v-html="$icon('externalLink', 14)"></span>
-							<span>Open in Cursor</span>
-						</a>
-						<button
-							type="button"
-							class="pr-detail-header-refresh-btn u-inline-flex u-items-center u-justify-center u-gap-1-5 u-cursor-pointer u-whitespace-nowrap"
-							:class="{ spinning : refreshing }"
-							:disabled="refreshing"
-							:title="refreshing ? 'Refreshing pull request data' : 'Refresh pull request data'"
-							:aria-label="refreshing ? 'Refreshing pull request data' : 'Refresh pull request data'"
-							@click="refreshDetail"
-						>
-							<span class="u-flex u-items-center u-justify-center" aria-hidden="true" v-html="$icon('refresh', 14)"></span>
-							<span>{{ refreshing ? 'Refreshing' : 'Refresh' }}</span>
-						</button>
-						<template v-if="pendingComments.length">
+					<!-- Refresh leads this column, so it sits beside the tabs without counting towards their centring. -->
+					<div class="pr-detail-header-right u-flex u-items-center u-justify-between u-gap-3 u-flex-1">
+						<div class="pr-detail-header-tabs-aside u-flex u-items-center u-gap-2">
+							<header-refresh-button :refreshing="refreshing" :background="background.active" subject="pull request data" @refresh="refreshDetail" />
 							<button
-								class="pr-review-discard-btn u-inline-flex u-items-center u-justify-center u-cursor-pointer"
-								@click="discardAllPending"
-								title="Discard all pending comments"
+								v-if="showMarkWhitespaceViewedButton"
+								type="button"
+								class="pr-whitespace-viewed-btn has-tooltip u-inline-flex u-items-center u-gap-1 u-cursor-pointer u-whitespace-nowrap u-relative"
+								:data-tooltip="whitespaceViewedBtnTooltip"
+								:disabled="markingWhitespaceViewed"
+								@click="openWhitespaceViewedConfirm"
 							>
-								&times;
+								Whitespace&rarr;viewed ({{ whitespaceOnlyUnviewedCount }})
 							</button>
+						</div>
+						<div class="pr-detail-header-right-end u-flex u-items-center u-gap-3">
 							<button
-								class="pr-review-submit-btn u-inline-flex u-items-center u-gap-1-5 u-cursor-pointer u-whitespace-nowrap"
-								:disabled="submittingReview"
-								@click="submitReview"
+								type="button"
+								class="pr-detail-pin-btn u-inline-flex u-items-center u-justify-center u-cursor-pointer"
+								:class="{ pinned : prPinned }"
+								:title="prPinned ? 'Unpin this pull request from the header' : 'Pin this pull request to the header'"
+								:aria-label="prPinned ? 'Unpin pull request #' + routeBackedPrNumber + ' from the header' : 'Pin pull request #' + routeBackedPrNumber + ' to the header'"
+								:aria-pressed="prPinned"
+								@click="toggleCurrentPrPin"
 							>
-								<span v-if="submittingReview" class="async-loader"></span>
-								Submit Review ({{ pendingComments.length }})
+								<span class="u-flex u-items-center u-justify-center" aria-hidden="true" v-html="$icon('pin', 14)"></span>
 							</button>
-						</template>
-						<settings-popup v-if="currentUser" :user="currentUser" @logout="handleLogout" />
+							<pinned-pr-bar align="right" @open-pr="openPinnedPr" />
+							<template v-if="pendingComments.length">
+								<button
+									class="pr-review-discard-btn u-inline-flex u-items-center u-justify-center u-cursor-pointer"
+									@click="discardAllPending"
+									title="Discard all pending comments"
+								>
+									&times;
+								</button>
+								<button
+									class="pr-review-submit-btn u-inline-flex u-items-center u-gap-1-5 u-cursor-pointer u-whitespace-nowrap"
+									:disabled="submittingReview"
+									@click="submitReview"
+								>
+									<span v-if="submittingReview" class="async-loader"></span>
+									Submit Review ({{ pendingComments.length }})
+								</button>
+							</template>
+							<settings-popup v-if="currentUser" :user="currentUser" @logout="handleLogout" />
+						</div>
 					</div>
 				</header>
 
@@ -127,6 +122,7 @@
 						@worktree-changed="onWorktreeChanged"
 						@pr-changed="loadAll"
 						@merged="refreshMergedPullRequest"
+						@background-refresh="background.track($event)"
 					/>
 					<pr-files-tab
 						v-if="activeTab === 'local-files'"
@@ -200,6 +196,7 @@
 </template>
 
 <script lang="ts">
+import HeaderRefreshButton            from '@/components/pr/HeaderRefreshButton.vue';
 import PinnedPrBar                    from '@/components/pr/PinnedPrBar.vue';
 import PrDetailLoadState              from '@/components/pr/PrDetailLoadState.vue';
 import PrDetailTabBar                 from '@/components/pr/PrDetailTabBar.vue';
@@ -214,6 +211,7 @@ import {
 } from '@/lib/api/gitCheckoutClient';
 import type { PendingComment, PRFile, PullRequestLocation }             from '@/lib/api/githubClient';
 import GitHubClient                             from '@/lib/api/githubClient';
+import { BackgroundActivity }                   from '@/lib/backgroundActivity';
 import { isWhitespaceOnlyFileChange }           from '@/lib/diff/patchDiff';
 import { detectRenamedFiles }                   from '@/lib/diff/renameDetection';
 import type { ForcedFilePair, ForcedPairScope } from '@/lib/forcedFilePairs';
@@ -233,6 +231,7 @@ type PrDetailTab = 'overview' | 'local-files' | 'pr-files';
 
 @Component({
 	components : {
+		HeaderRefreshButton,
 		PrDetailLoadState,
 		PrDetailTabBar,
 		PinnedPrBar,
@@ -280,6 +279,8 @@ export default class PrDetailView extends Vue {
 	markingWhitespaceViewed                                    = false;
 	checkoutStatus: GitWorkspaceStatus | null                  = null;
 	refreshing                                                 = false;
+	/** Re-reads the view starts on its own, which spin the Refresh button without claiming it. */
+	background                                                 = new BackgroundActivity();
 	/** When set while the PR Files tab is shown, selects the diff file and focuses the comment thread there. Cleared after the tab handles it. */
 	pendingThreadFocus: null | { path: string; line: number; side: 'LEFT' | 'RIGHT'; nonce: number } = null;
 
@@ -520,7 +521,7 @@ export default class PrDetailView extends Vue {
 			if (document.visibilityState !== 'visible' || this.loading || this.error || !this.pr || this.overviewTab()?.mergingPr) {
 				return;
 			}
-			void this.refreshPrWhenTabVisible();
+			void this.background.track(this.refreshPrWhenTabVisible());
 		};
 		document.addEventListener('visibilitychange', this._onDocumentVisibility);
 		this.loadAll();
@@ -555,6 +556,14 @@ export default class PrDetailView extends Vue {
 		}
 	}
 
+	returnToDashboard(): void {
+		if (this.embedded) {
+			this.$emit('close');
+			return;
+		}
+		void this.$router.push('/');
+	}
+
 	handleLogout() {
 		if (this.embedded) {
 			this.$emit('logout');
@@ -577,9 +586,8 @@ export default class PrDetailView extends Vue {
 			// diff read below is keyed off that sha, so the whole tab would refresh back to the old commit.
 			const pr = await GitHubClient.fetchPRDetail(this.owner, this.repo, this.prNumber, true);
 			syncPinnedPr(pr);
-			void this.refreshCheckoutStatus();
-			void this.overviewTab()?.refresh();
 			document.title = `#${this.routeBackedPrNumber} ${this.pr.title}`;
+			await Promise.all([ this.refreshCheckoutStatus(), this.overviewTab()?.refresh() ]);
 		}
 		catch (e: any) {
 			console.error('Failed to refresh PR when tab became visible:', e);
@@ -609,15 +617,22 @@ export default class PrDetailView extends Vue {
 
 	/** Reload PR + related data without the full-page loading overlay, once the Overview tab reports a merge. */
 	async refreshMergedPullRequest(mergedPr?: any): Promise<void> {
+		// A merge that went through leaves nothing to do here, so the view hands back to the Dashboard, whose
+		// close-time refresh drops the card. A queued or unconfirmed merge keeps the view open to watch it land.
+		if (mergedPr?.merged) {
+			await this.readPullRequest(false, mergedPr).catch(() => undefined);
+			this.returnToDashboard();
+			return;
+		}
 		try {
-			await this.readPullRequest(true, mergedPr);
-			void this.refreshCheckoutStatus();
+			await this.background.track(this.readPullRequest(true, mergedPr));
+			void this.background.track(this.refreshCheckoutStatus());
 			if (this.activeTab === 'pr-files') {
 				// The file list is already loaded at this point, so it needs forcing to pick up the merge.
-				this.loadFiles(true);
+				void this.background.track(this.loadFiles(true));
 			}
 			else if (this.activeTab === 'local-files') {
-				this.loadLocalFiles();
+				void this.background.track(this.loadLocalFiles());
 			}
 		}
 		catch (e: any) {
@@ -633,12 +648,15 @@ export default class PrDetailView extends Vue {
 		this.forcedFilePairs      = loadForcedFilePairs(this.forcedPairScope);
 		this._mergeBaseShaPromise = null;
 		this.mergeBaseSha         = '';
+		// With the pull request already on screen this is a revalidation, and only the Refresh icon says so.
+		const revalidating = !this.loading;
+		const track        = <T>(work: Promise<T> | undefined) => (revalidating ? this.background.track(work) : work);
 		try {
-			await this.readPullRequest(false);
+			await track(this.readPullRequest(false));
 			this.loading = false;
-			void this.refreshCheckoutStatus();
+			void track(this.refreshCheckoutStatus());
 			// Not there on a first load, which the Overview tab covers by reading its own panels when it mounts.
-			void this.overviewTab()?.refresh();
+			void track(this.overviewTab()?.refresh());
 			if (this.activeTab === 'pr-files') {
 				this.loadFiles();
 			}
@@ -1208,46 +1226,7 @@ export default class PrDetailView extends Vue {
 </script>
 
 <style>
-.pr-detail-page {
-	max-width: 100%;
-}
-
-.pr-detail-tab-shell > * {
-	flex: 1;
-	min-height: 0;
-	min-width: 0;
-	overflow: hidden;
-}
-
-.pr-detail-header {
-	background: var(--bg-secondary);
-	border-bottom: 1px solid var(--border);
-}
-
-html[data-color-scheme="light"] .pr-detail-header {
-	background: #e4e7ec;
-}
-
-.pr-detail-back {
-	border: 0;
-	background: transparent;
-	padding: 0;
-	color: var(--text-secondary);
-	text-decoration: none;
-	font-size: 18px;
-	line-height: 1;
-	transition: color var(--transition);
-	cursor: pointer;
-	font-family: inherit;
-
-	&:hover {
-		color: var(--text-primary);
-	}
-}
-
-.pr-detail-title {
-	line-height: 1.2;
-}
+@import "@/styles/pr-detail-header.css";
 
 .pr-detail-header-icon-btn {
 	width: 0;
@@ -1281,27 +1260,6 @@ html[data-color-scheme="light"] .pr-detail-header {
 	border-color: var(--text-tertiary);
 }
 
-.pr-detail-checkout-badge {
-	padding: 2px 8px;
-	border-radius: 20px;
-}
-
-.pr-detail-checkout-badge-current {
-	background: var(--accent-green-bg);
-	color: var(--accent-green);
-}
-
-/* Checked out, but the worktree is not sitting on the latest PR head. */
-.pr-detail-checkout-badge-stale {
-	background: var(--chip-orange-bg);
-	color: var(--accent-orange);
-}
-
-.pr-detail-checkout-badge-none {
-	background: var(--muted-bg);
-	color: var(--text-tertiary);
-}
-
 .pr-detail-pin-btn {
 	width: 30px;
 	min-height: 30px;
@@ -1327,148 +1285,10 @@ html[data-color-scheme="light"] .pr-detail-header {
 	color: var(--accent-blue);
 }
 
-.pr-detail-header-refresh-btn {
-	min-height: 30px;
-	padding: 5px 10px;
-	border: 1px solid var(--border);
-	border-radius: var(--radius-sm);
-	background: var(--bg-primary);
-	color: var(--text-secondary);
-	font: inherit;
-	font-size: 12px;
-	font-weight: 600;
-	line-height: 1;
-	transition:
-		color var(--transition),
-		border-color var(--transition),
-		background var(--transition);
-}
-
-.pr-detail-open-cursor-btn {
-	min-height: 30px;
-	padding: 5px 10px;
-	border: 1px solid var(--border);
-	border-radius: var(--radius-sm);
-	background: var(--bg-primary);
-	color: var(--text-secondary);
-	font: inherit;
-	font-size: 12px;
-	font-weight: 600;
-	line-height: 1;
-	text-decoration: none;
-	transition:
-		color var(--transition),
-		border-color var(--transition),
-		background var(--transition);
-}
-
-.pr-detail-open-cursor-btn:hover {
-	color: var(--text-primary);
-	border-color: var(--text-tertiary);
-	background: var(--bg-tertiary);
-}
-
-.pr-detail-header-refresh-btn:hover:not(:disabled) {
-	color: var(--text-primary);
-	border-color: var(--text-tertiary);
-	background: var(--bg-tertiary);
-}
-
-.pr-detail-header-refresh-btn:disabled {
-	color: var(--text-tertiary);
-	cursor: default;
-	opacity: 0.72;
-}
-
-.pr-detail-header-refresh-btn.spinning svg {
-	animation: spin 0.9s linear infinite;
-}
-
-.pr-detail-badge {
-	font-size: 12px;
-	font-weight: 600;
-	padding: 2px 8px;
-	border-radius: 20px;
-	white-space: nowrap;
-}
-
-.pr-detail-badge-open {
-	background: var(--accent-green-bg);
-	color: var(--accent-green);
-}
-
-.pr-detail-badge-closed {
-	background: var(--danger-bg-subtle);
-	color: var(--accent-red);
-}
-
-.pr-detail-badge-merged {
-	background: var(--accent-purple-bg);
-	color: var(--accent-purple);
-}
-
-.pr-detail-badge-draft {
-	background: var(--muted-bg);
-	color: var(--text-secondary);
-}
-
 .pr-detail-avatar {
 	width: 20px;
 	height: 20px;
 	border-radius: 50%;
-}
-
-.pr-detail-tabs {
-	background: var(--bg-primary);
-	border-radius: var(--radius-sm);
-	border: 1px solid var(--border);
-}
-
-.pr-detail-tab {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	min-height: 28px;
-	padding: 4px 10px;
-	border: none;
-	background: transparent;
-	color: var(--text-secondary);
-	font-size: 12px;
-	font-weight: 600;
-	line-height: 1;
-	border-radius: 4px;
-	cursor: pointer;
-	transition: all var(--transition);
-	font-family: inherit;
-	white-space: nowrap;
-
-	&:hover {
-		color: var(--text-primary);
-		background: var(--bg-tertiary);
-	}
-
-	&.active {
-		color: var(--text-primary);
-		background: var(--bg-tertiary);
-	}
-}
-
-.pr-detail-tab-count {
-	min-width: 16px;
-	padding: 1px 4px;
-	border-radius: 999px;
-	background: var(--muted-bg);
-	color: var(--text-secondary);
-	font-size: 11px;
-	font-variant-numeric: tabular-nums;
-	font-weight: 600;
-	line-height: 1.2;
-	text-align: center;
-}
-
-.pr-detail-tab.active .pr-detail-tab-count {
-	background: var(--bg-primary);
-	color: var(--text-primary);
 }
 
 .pr-detail-review-bar-track {

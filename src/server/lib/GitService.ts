@@ -8,6 +8,9 @@ import { BadGatewayError, BadRequestError, CheckoutConflictError } from './httpE
 
 const execFileAsync = promisify(execFile);
 
+/** Orders `worktree9` ahead of `worktree10` by comparing trailing digits as numbers rather than as text. */
+const labelCollator = new Intl.Collator(undefined, { numeric : true, sensitivity : 'base' });
+
 /**
  * Coordinates local Git checkouts used by PRism's server-side review workflow.
  */
@@ -105,7 +108,7 @@ export class GitService {
 			seen.add(checkout.path);
 			checkouts.push(checkout);
 		}
-		checkouts.sort((a, b) => a.label.localeCompare(b.label));
+		checkouts.sort((a, b) => labelCollator.compare(a.label, b.label));
 		return {
 			workspaceDir : workspacePath,
 			mode         : checkouts.length ? 'worktree-parent' : 'none',
@@ -154,7 +157,7 @@ export class GitService {
 		return { status : this.serializeGitWorkspaceStatus(await this.detectGitWorkspace()), checkoutPath : checkout.path };
 	}
 
-	/** Restore a worktree to its directory-named branch at the current origin/dev revision. */
+	/** Reset a worktree to its directory-named branch at the current origin/dev revision. */
 	async resetWorktreeToNaturalBranch(worktreePath: unknown): Promise<GitWorkspaceStatus> {
 		const status = await this.detectGitWorkspace();
 		if (status.mode !== 'worktree-parent') {
@@ -205,47 +208,8 @@ export class GitService {
 	/** Build a GitHub-style file list for current uncommitted local changes. */
 	async fetchLocalPullRequestFiles(rawTarget: CheckoutTarget): Promise<LocalPrFile[]> {
 		const { checkout, target } = await this.findCheckoutForTarget(rawTarget);
-		const env                  = gitEnv(checkout);
-		await runGit(checkout.path, [ 'cat-file', '-e', `${target.headSha}^{commit}` ], env);
-
-		const tracked = await listChangedTrackedFiles(checkout, 'HEAD', env);
-		const files   = await Promise.all(tracked.map(async file => {
-			const diffPaths = file.previous_filename ? [ file.previous_filename, file.filename ] : [ file.filename ];
-			const statsRaw  = await runGit(checkout.path, [ 'diff', '--find-renames', '--numstat', 'HEAD', '--', ...diffPaths ], env, {
-				trim : false,
-			});
-			const firstStats     = statsRaw.split('\n').find(Boolean);
-			const [ adds, dels ] = firstStats?.split('\t') ?? [];
-			const additions      = parseInt(adds ?? '', 10);
-			const deletions      = parseInt(dels ?? '', 10);
-			const patchRaw       = await runGit(checkout.path, [ 'diff', '--find-renames', '--unified=3', 'HEAD', '--', ...diffPaths ], env, {
-				trim : false,
-			});
-			const hunkStart = patchRaw.indexOf('@@');
-			const patch     = hunkStart < 0 ? undefined : patchRaw.slice(hunkStart).trimEnd();
-			return {
-				...file,
-				sha       : '',
-				additions : Number.isFinite(additions) ? additions : 0,
-				deletions : Number.isFinite(deletions) ? deletions : 0,
-				changes   : (Number.isFinite(additions) ? additions : 0) + (Number.isFinite(deletions) ? deletions : 0),
-				...(patch ? { patch } : {}),
-			};
-		}));
-
-		const seenPaths      = new Set(files.map(file => file.filename));
-		const untrackedRaw   = await runGit(checkout.path, [ 'ls-files', '--others', '--exclude-standard', '-z' ], env, { trim : false });
-		const untrackedPaths = untrackedRaw.split('\0').filter(Boolean);
-		const untrackedFiles = await Promise.all(untrackedPaths.filter(path => !seenPaths.has(path)).map(async path => {
-			const content = bufferToText(await readFile(resolveWorktreePath(checkout, path)).catch(() => null));
-			let additions = 0;
-			if (content) {
-				additions = content.endsWith('\n') ? content.split('\n').length - 1 : content.split('\n').length;
-			}
-			return { sha : '', filename : path, status : 'added', additions, deletions : 0, changes : additions };
-		}));
-
-		return [ ...files, ...untrackedFiles ].sort((a, b) => a.filename.localeCompare(b.filename));
+		await runGit(checkout.path, [ 'cat-file', '-e', `${target.headSha}^{commit}` ], gitEnv(checkout));
+		return listLocalChanges(checkout);
 	}
 
 	/** Return base/head file contents from Git and the local worktree for diff viewing. */
@@ -256,41 +220,18 @@ export class GitService {
 		rawStatus: unknown
 	): Promise<LocalPrFileContent> {
 		const { checkout, target } = await this.findCheckoutForTarget(rawTarget);
-		const env                  = gitEnv(checkout);
-		await runGit(checkout.path, [ 'cat-file', '-e', `${target.headSha}^{commit}` ], env);
-		await runGit(checkout.path, [ 'cat-file', '-e', 'HEAD^{commit}' ], env);
+		await runGit(checkout.path, [ 'cat-file', '-e', `${target.headSha}^{commit}` ], gitEnv(checkout));
+		return readLocalFileContent(checkout, rawPath, rawPreviousPath, rawStatus);
+	}
 
-		const path         = requireRelativePath(rawPath);
-		const previousPath = typeof rawPreviousPath === 'string' && rawPreviousPath ? requireRelativePath(rawPreviousPath) : path;
-		const status       = typeof rawStatus === 'string' ? rawStatus : '';
-		const mediaPaths   = [ path, previousPath ];
-		const isMedia      = mediaPaths.some(mediaPath => {
-			const base = mediaPath.split('/').pop() ?? mediaPath;
-			const dot  = base.lastIndexOf('.');
-			return dot >= 0 && RENDERABLE_MEDIA_EXTENSIONS.has(base.slice(dot + 1).toLowerCase());
-		});
+	/** The uncommitted changes in one detected checkout, whichever branch it is on and whether or not a PR has it. */
+	async fetchWorktreeFiles(worktreePath: unknown): Promise<LocalPrFile[]> {
+		return listLocalChanges(await this.findCheckoutByPath(worktreePath));
+	}
 
-		if (isMedia) {
-			const [ base, head ] = await Promise.all([
-				status === 'added'
-					? Promise.resolve(null)
-					: runGit(checkout.path, [ 'show', `HEAD:${previousPath}` ], env, { encoding : 'buffer' }).then(bufferToBase64).catch(() => null),
-				status === 'removed'
-					? Promise.resolve(null)
-					: readFile(resolveWorktreePath(checkout, path)).then(bufferToBase64).catch(() => null),
-			]);
-			return { base, head, encoding : 'base64' };
-		}
-
-		const [ base, head ] = await Promise.all([
-			status === 'added'
-				? Promise.resolve(null)
-				: runGit(checkout.path, [ 'show', `HEAD:${previousPath}` ], env, { encoding : 'buffer' }).then(bufferToText).catch(() => null),
-			status === 'removed'
-				? Promise.resolve(null)
-				: readFile(resolveWorktreePath(checkout, path)).then(bufferToText).catch(() => null),
-		]);
-		return { base, head, encoding : 'text' };
+	/** Base/head contents of one file changed in a detected checkout, for the worktree's diff view. */
+	async fetchWorktreeFileContent(worktreePath: unknown, rawPath: unknown, rawPreviousPath: unknown, rawStatus: unknown): Promise<LocalPrFileContent> {
+		return readLocalFileContent(await this.findCheckoutByPath(worktreePath), rawPath, rawPreviousPath, rawStatus);
 	}
 
 	/**
@@ -403,9 +344,88 @@ export class GitService {
 		return { checkout, target };
 	}
 
+	private async findCheckoutByPath(worktreePath: unknown): Promise<GitCheckout> {
+		const status        = await this.detectGitWorkspace();
+		const requestedPath = typeof worktreePath === 'string' ? resolve(worktreePath) : '';
+		const checkout      = status.checkouts.find(item => item.path === requestedPath);
+		if (!checkout) {
+			throw new BadRequestError(status.error || 'Choose one of the detected worktree directories');
+		}
+		return checkout;
+	}
+
 }
 
 export { CheckoutConflictError };
+
+/** Every uncommitted change in a checkout, tracked and untracked, as a GitHub-style file list diffed against HEAD. */
+async function listLocalChanges(checkout: GitCheckout): Promise<LocalPrFile[]> {
+	const env     = gitEnv(checkout);
+	const tracked = await listChangedTrackedFiles(checkout, 'HEAD', env);
+	const files   = await Promise.all(tracked.map(async file => {
+		const diffPaths = file.previous_filename ? [ file.previous_filename, file.filename ] : [ file.filename ];
+		const statsRaw  = await runGit(checkout.path, [ 'diff', '--find-renames', '--numstat', 'HEAD', '--', ...diffPaths ], env, {
+			trim : false,
+		});
+		const firstStats     = statsRaw.split('\n').find(Boolean);
+		const [ adds, dels ] = firstStats?.split('\t') ?? [];
+		const additions      = parseInt(adds ?? '', 10);
+		const deletions      = parseInt(dels ?? '', 10);
+		const patchRaw       = await runGit(checkout.path, [ 'diff', '--find-renames', '--unified=3', 'HEAD', '--', ...diffPaths ], env, {
+			trim : false,
+		});
+		const hunkStart = patchRaw.indexOf('@@');
+		const patch     = hunkStart < 0 ? undefined : patchRaw.slice(hunkStart).trimEnd();
+		return {
+			...file,
+			sha       : '',
+			additions : Number.isFinite(additions) ? additions : 0,
+			deletions : Number.isFinite(deletions) ? deletions : 0,
+			changes   : (Number.isFinite(additions) ? additions : 0) + (Number.isFinite(deletions) ? deletions : 0),
+			...(patch ? { patch } : {}),
+		};
+	}));
+
+	const seenPaths      = new Set(files.map(file => file.filename));
+	const untrackedRaw   = await runGit(checkout.path, [ 'ls-files', '--others', '--exclude-standard', '-z' ], env, { trim : false });
+	const untrackedPaths = untrackedRaw.split('\0').filter(Boolean);
+	const untrackedFiles = await Promise.all(untrackedPaths.filter(path => !seenPaths.has(path)).map(async path => {
+		const content = bufferToText(await readFile(resolveWorktreePath(checkout, path)).catch(() => null));
+		let additions = 0;
+		if (content) {
+			additions = content.endsWith('\n') ? content.split('\n').length - 1 : content.split('\n').length;
+		}
+		return { sha : '', filename : path, status : 'added', additions, deletions : 0, changes : additions };
+	}));
+
+	return [ ...files, ...untrackedFiles ].sort((a, b) => a.filename.localeCompare(b.filename));
+}
+
+/** One changed file's HEAD version and its version on disk, base64 for renderable media and text otherwise. */
+async function readLocalFileContent(checkout: GitCheckout, rawPath: unknown, rawPreviousPath: unknown, rawStatus: unknown): Promise<LocalPrFileContent> {
+	const env = gitEnv(checkout);
+	await runGit(checkout.path, [ 'cat-file', '-e', 'HEAD^{commit}' ], env);
+
+	const path         = requireRelativePath(rawPath);
+	const previousPath = typeof rawPreviousPath === 'string' && rawPreviousPath ? requireRelativePath(rawPreviousPath) : path;
+	const status       = typeof rawStatus === 'string' ? rawStatus : '';
+	const isMedia      = [ path, previousPath ].some(mediaPath => {
+		const base = mediaPath.split('/').pop() ?? mediaPath;
+		const dot  = base.lastIndexOf('.');
+		return dot >= 0 && RENDERABLE_MEDIA_EXTENSIONS.has(base.slice(dot + 1).toLowerCase());
+	});
+	const decode = isMedia ? bufferToBase64 : bufferToText;
+
+	const [ base, head ] = await Promise.all([
+		status === 'added'
+			? Promise.resolve(null)
+			: runGit(checkout.path, [ 'show', `HEAD:${previousPath}` ], env, { encoding : 'buffer' }).then(decode).catch(() => null),
+		status === 'removed'
+			? Promise.resolve(null)
+			: readFile(resolveWorktreePath(checkout, path)).then(decode).catch(() => null),
+	]);
+	return { base, head, encoding : isMedia ? 'base64' : 'text' };
+}
 
 async function listChangedTrackedFiles(checkout: GitCheckout, sha: string, env?: NodeJS.ProcessEnv): Promise<{ filename: string; status: string; previous_filename?: string }[]> {
 	const raw    = await runGit(checkout.path, [ 'diff', '--name-status', '--find-renames', '-z', sha, '--' ], env, { trim : false });

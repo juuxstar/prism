@@ -5,11 +5,12 @@
 		:current-repo="currentRepo"
 		:current-type-filter="currentTypeFilter"
 		:selected-team="selectedTeam"
-		:refreshing="refreshing"
+		:refreshing="refreshing && refreshByUser"
+		:background-refreshing="backgroundRefreshing"
 		@set-type-filter="setTypeFilter"
 		@set-repo="setRepo"
 		@set-team="setTeam"
-		@refresh="handleRefresh"
+		@refresh="handleRefresh()"
 		@logout="handleLogout"
 		@open-pr="openPrOverlay"
 	/>
@@ -33,16 +34,30 @@
 		:branches="branches"
 		:user="user"
 		:checkout-status="checkoutStatus"
-		:checkout-status-loading="checkoutStatusLoading"
+		:checkout-status-loading="checkoutStatusLoading && !checkoutStatus"
 		:worktree-prs="worktreePRs"
 		@create-pr="handleCreatePR"
 		@api-error="handleBoardApiError"
 		@show-error="showError"
 		@prs-changed="handlePRsChanged"
 		@open-pr="openPrOverlay"
+		@open-worktree="openWorktreeOverlay"
 		@checkout-status-changed="updateCheckoutStatus"
 	/>
 	<error-screen v-if="currentScreen === 'error'" :message="errorMessage" @retry="handleRetry" />
+	<Transition name="pr-detail-slide">
+		<div v-if="selectedOverlayWorktree" class="pr-detail-slide-over u-fixed u-inset-0">
+			<worktree-detail-view
+				:key="selectedOverlayWorktree"
+				:worktree-path="selectedOverlayWorktree"
+				:checkout-status="checkoutStatus"
+				:pull-requests="[ ...allPRs, ...worktreePRs ]"
+				@close="closeWorktreeOverlay"
+				@open-pr="openPrOverlay"
+				@checkout-status-changed="updateCheckoutStatus"
+			/>
+		</div>
+	</Transition>
 	<Transition name="pr-detail-slide">
 		<div v-if="selectedOverlayPr" class="pr-detail-slide-over u-fixed u-inset-0">
 			<pr-detail-view
@@ -66,6 +81,7 @@ import type { GitWorkspaceStatus }       from '@/lib/api/gitCheckoutClient';
 import { checkoutMatchesPullRequest, fetchGitWorkspaceStatus } from '@/lib/api/gitCheckoutClient';
 import type { AccessibleRepo, ApiError } from '@/lib/api/githubClient';
 import GitHubClient                      from '@/lib/api/githubClient';
+import { BackgroundActivity }            from '@/lib/backgroundActivity';
 import { clearDashboardSnapshot, readDashboardSnapshot, writeDashboardSnapshot }                from '@/lib/dashboardSnapshot';
 import { fetchGithubDashboardStatus, type GithubStatusBannerLevel }                             from '@/lib/githubStatus';
 
@@ -73,7 +89,8 @@ import { defineAsyncComponent }  from 'vue';
 import { Component, Vue, Watch } from 'vue-facing-decorator';
 
 interface OverlayPr { owner: string; repo: string; number: number }
-const PrDetailView = defineAsyncComponent(() => import('@/components/screens/PrDetailView.vue'));
+const PrDetailView       = defineAsyncComponent(() => import('@/components/screens/PrDetailView.vue'));
+const WorktreeDetailView = defineAsyncComponent(() => import('@/components/screens/WorktreeDetailView.vue'));
 
 // Check state is the only thing that moves while a board sits open. It is polled as one batched request that
 // backs off while nothing changes, so a long CI queue cannot drain the hourly GraphQL budget on its own.
@@ -81,7 +98,7 @@ const CHECKS_POLL_BASE_MS = 30 * 1000;
 const CHECKS_POLL_MAX_MS  = 5 * 60 * 1000;
 
 /** Dashboard root — manages auth, data fetching, polling, and screen navigation. */
-@Component({ components : { PrDetailView } })
+@Component({ components : { PrDetailView, WorktreeDetailView } })
 export default class App extends Vue {
 
 	currentScreen                              = 'auth';
@@ -100,18 +117,23 @@ export default class App extends Vue {
 	githubStatusMessage                        = '';
 	githubStatusLevel: GithubStatusBannerLevel = 'warning';
 	branches: any[]                           = [];
+	/** A full refresh is running; `refreshByUser` says whether the Refresh button asked for it. */
 	refreshing                                = false;
+	refreshByUser                             = false;
+	background                                = new BackgroundActivity();
 	loginDisabled                             = false;
 	selectedOverlayPr: OverlayPr | null       = null;
+	selectedOverlayWorktree: string | null    = null;
 	checkoutStatus: GitWorkspaceStatus | null = null;
 	checkoutStatusLoading                     = false;
 	worktreePRs: any[]                        = [];
 
 	private _rateLimitTimer: ReturnType<typeof setTimeout> | null = null;
 	private _checksTimer: ReturnType<typeof setTimeout> | null    = null;
-	private _checksPollDelay   = CHECKS_POLL_BASE_MS;
-	private _cardDataPending   = false;
-	private _worktreePrRequest = 0;
+	private _checksPollDelay                                          = CHECKS_POLL_BASE_MS;
+	private _cardDataPending                                          = false;
+	private _worktreePrRequest                                        = 0;
+	private _refreshRun: Promise<void> | null                         = null;
 	private _githubStatusTimer: ReturnType<typeof setInterval> | null = null;
 	private _githubStatusDismissedFingerprint: string | null          = null;
 	private _lastGithubStatusFingerprint: string                      = '';
@@ -127,6 +149,11 @@ export default class App extends Vue {
 			}
 		});
 		return [ ...set ].sort((a, b) => a.localeCompare(b));
+	}
+
+	/** Everything the board is revalidating that the Refresh button did not ask for. */
+	get backgroundRefreshing(): boolean {
+		return (this.refreshing && !this.refreshByUser) || this.background.active;
 	}
 
 	get overlayPrKey(): string {
@@ -147,6 +174,10 @@ export default class App extends Vue {
 		// Switching to Draft or Worktrees reveals data that was not worth fetching under the previous filter.
 		if (this.currentScreen === 'pr') {
 			this.fetchAsyncData();
+			// The Worktrees view paints the last local status it saw and rereads it behind that.
+			if (this.currentTypeFilter === 'worktrees') {
+				void this.refreshCheckoutStatus();
+			}
 		}
 	}
 
@@ -289,7 +320,8 @@ export default class App extends Vue {
 		else {
 			localStorage.removeItem('selectedRepo');
 		}
-		this.fetchAndRenderBranches();
+		// Another repo has other pull requests, so the board reloads them along with that repo's branches.
+		void this.handleRefresh(false);
 	}
 
 	setTeam(team: string) {
@@ -350,7 +382,22 @@ export default class App extends Vue {
 
 	// ── Refresh ────────────────────────────────────────────
 
-	async handleRefresh() {
+	/**
+	 * Revalidate the whole board. `byUser` is the Refresh button; anything else runs in the background. A run
+	 * already in flight is joined rather than repeated, and a click on it makes it the user's.
+	 */
+	handleRefresh(byUser = true): Promise<void> {
+		this.refreshByUser ||= byUser;
+		if (!this._refreshRun) {
+			this._refreshRun = this.runRefresh().finally(() => {
+				this._refreshRun   = null;
+				this.refreshByUser = false;
+			});
+		}
+		return this._refreshRun;
+	}
+
+	private async runRefresh() {
 		this.stopChecksPolling();
 		this.refreshing = true;
 		try {
@@ -415,7 +462,7 @@ export default class App extends Vue {
 
 	fetchAsyncData(): Promise<void> {
 		this._cardDataPending = true;
-		return GitHubClient.fetchPrCardData(this.getVisiblePRs())
+		return this.background.track(GitHubClient.fetchPrCardData(this.getVisiblePRs()))
 			.then(() => {
 				if (this.getPRsNeedingCheckRefresh().length > 0) {
 					this.startChecksPolling();
@@ -432,7 +479,13 @@ export default class App extends Vue {
 
 	private saveSnapshot() {
 		if (this.currentScreen === 'pr') {
-			writeDashboardSnapshot(this.user, this.accessibleRepos, this.allPRs);
+			writeDashboardSnapshot({
+				user            : this.user,
+				accessibleRepos : this.accessibleRepos,
+				prs             : this.allPRs,
+				checkoutStatus  : this.checkoutStatus,
+				worktreePRs     : this.worktreePRs,
+			});
 		}
 	}
 
@@ -446,7 +499,8 @@ export default class App extends Vue {
 		this.user            = snapshot.user;
 		this.accessibleRepos = snapshot.accessibleRepos;
 		this.allPRs          = snapshot.prs;
-		this.refreshing      = true;
+		this.checkoutStatus  = snapshot.checkoutStatus ?? null;
+		this.worktreePRs     = snapshot.worktreePRs ?? [];
 		this.showScreen('pr');
 		return true;
 	}
@@ -491,7 +545,7 @@ export default class App extends Vue {
 		}
 
 		try {
-			const changed         = await GitHubClient.refreshChecks(needRefresh);
+			const changed         = await this.background.track(GitHubClient.refreshChecks(needRefresh));
 			this._checksPollDelay = changed ? CHECKS_POLL_BASE_MS : Math.min(this._checksPollDelay * 2, CHECKS_POLL_MAX_MS);
 		}
 		catch (error: any) {
@@ -518,7 +572,7 @@ export default class App extends Vue {
 	async refreshCheckoutStatus() {
 		this.checkoutStatusLoading = true;
 		try {
-			this.checkoutStatus = await fetchGitWorkspaceStatus();
+			this.checkoutStatus = await this.background.track(fetchGitWorkspaceStatus()) ?? null;
 			await this.refreshWorktreePullRequests();
 		}
 		catch {
@@ -527,6 +581,7 @@ export default class App extends Vue {
 		}
 		finally {
 			this.checkoutStatusLoading = false;
+			this.saveSnapshot();
 		}
 	}
 
@@ -545,8 +600,12 @@ export default class App extends Vue {
 		// Claim this run up front so a slower run already in flight cannot overwrite its result.
 		const request   = ++this._worktreePrRequest;
 		const checkouts = this.checkoutStatus?.checkouts || [];
-		if (this.currentTypeFilter !== 'worktrees' || !checkouts.length) {
+		if (!checkouts.length) {
 			this.worktreePRs = [];
+			return;
+		}
+		// Kept rather than cleared while the panel is hidden, so switching back shows them at once.
+		if (this.currentTypeFilter !== 'worktrees') {
 			return;
 		}
 
@@ -563,9 +622,10 @@ export default class App extends Vue {
 		}
 
 		try {
-			const pullRequests = await GitHubClient.fetchWorktreePullRequests(unmatched);
+			const pullRequests = await this.background.track(GitHubClient.fetchWorktreePullRequests(unmatched)) ?? [];
 			if (request === this._worktreePrRequest) {
 				this.worktreePRs = pullRequests;
+				this.saveSnapshot();
 			}
 		}
 		catch (error) {
@@ -600,7 +660,7 @@ export default class App extends Vue {
 		}
 		try {
 			await GitHubClient.createPR(this.currentRepo, branch, 'dev', title, [ 'α: review requested' ]);
-			await this.handleRefresh();
+			await this.handleRefresh(false);
 			this.fetchAndRenderBranches();
 		}
 		catch (error: any) {
@@ -631,9 +691,15 @@ export default class App extends Vue {
 		this.selectedOverlayPr = null;
 		// The PR may have been merged, relabelled or retitled in the slide-over, and the board behind it never
 		// looked away; revalidate in place so its cards catch up without blanking.
-		if (!this.refreshing) {
-			void this.handleRefresh();
-		}
+		void this.handleRefresh(false);
+	}
+
+	openWorktreeOverlay(worktreePath: string) {
+		this.selectedOverlayWorktree = worktreePath;
+	}
+
+	closeWorktreeOverlay() {
+		this.selectedOverlayWorktree = null;
 	}
 
 	// ── Retry ──────────────────────────────────────────────
@@ -654,6 +720,11 @@ export default class App extends Vue {
 		if (!restored) {
 			this.showScreen('loading');
 		}
+		// A restored board is already on screen, so reading it again is background work like any other.
+		await (restored ? this.background.track(this.readBoard(restored)) : this.readBoard(restored));
+	}
+
+	private async readBoard(restored: boolean) {
 		try {
 			await GitHubClient.fetchCurrentUser();
 			if (restored && GitHubClient.getUser()?.login !== this.user?.login) {
@@ -673,7 +744,6 @@ export default class App extends Vue {
 			this.user            = GitHubClient.getUser();
 			this.accessibleRepos = await GitHubClient.fetchAccessibleRepos();
 			await this.fetchPRs(this.currentRepo || undefined);
-			this.refreshing = false;
 			this.showScreen('pr');
 			void this.refreshCheckoutStatus();
 			this.fetchAsyncData();
@@ -682,8 +752,7 @@ export default class App extends Vue {
 			this.startGithubStatusPolling();
 		}
 		catch (error: any) {
-			this.refreshing = false;
-			const handled   = await this.handleApiError(error);
+			const handled = await this.handleApiError(error);
 			if (!handled) {
 				this.showError(error.message);
 			}

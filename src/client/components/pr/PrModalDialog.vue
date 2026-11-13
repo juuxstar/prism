@@ -152,6 +152,19 @@ watch(() => props.open, async open => {
 	border-radius: var(--radius-sm);
 }
 
+.pr-merge-confirm-bypass {
+	align-items: flex-start;
+	margin: 0 0 16px;
+	font-size: 13px;
+	line-height: 1.45;
+	color: var(--text-primary);
+	cursor: pointer;
+}
+
+.pr-merge-confirm-bypass input {
+	margin-top: 3px;
+}
+
 .pr-merge-confirm-submit {
 	background: var(--accent-purple);
 	color: var(--btn-primary-fg);

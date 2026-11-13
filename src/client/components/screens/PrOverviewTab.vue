@@ -488,7 +488,7 @@
 				:pr-number="prNumber"
 				:base-ref="pr.base.ref"
 				:unmet-requirements="mergeConfirmUnmetRequirements"
-				:restore-worktree-label="worktreeToRestoreOnMerge?.label || ''"
+				:reset-worktree-labels="worktreesToResetOnMerge.map(checkout => checkout.label)"
 				:merging="mergingPr"
 				@close="closeMergeConfirm"
 				@confirm="confirmMergePr"
@@ -508,6 +508,7 @@
 				:default-branch="defaultBranch"
 				:head-ref="pr.head?.ref || ''"
 				:checkout-label="checkoutState?.label || ''"
+				:on-github="!checkoutState"
 				:error="defaultBranchMergeError"
 				:merging="mergingDefaultBranch"
 				@close="closeDefaultBranchMergeConfirm"
@@ -584,7 +585,7 @@ import { renderGithubMarkdown } from '@/lib/githubMarkdown';
 import { iconSvg }              from '@/lib/icons';
 import type { ReviewDecision }  from '@/lib/store/prStore';
 import {
-	detailedChecks, issueComments as issueCommentRecords, prDetails, prKey, repoKey, repoLabels as repoLabelRecords,
+	behindCounts, detailedChecks, issueComments as issueCommentRecords, prDetails, prKey, repoKey, repoLabels as repoLabelRecords,
 	reviewComments as reviewCommentRecords, reviewDecision as reviewDecisionRecords
 } from '@/lib/store/prStore';
 import { formatDuration, timeAgo, toCursorFileHref } from '@/lib/utils';
@@ -628,7 +629,7 @@ interface TestFailureState {
  */
 @Component({
 	components : { PrCloseConfirmModal, PrDefaultBranchMergeConfirmModal, PrErrorModal, PrMergeConfirmModal, PrModalDialog },
-	emits      : [ 'open-review-in-files', 'worktree-changed', 'pr-changed', 'merged' ],
+	emits      : [ 'open-review-in-files', 'worktree-changed', 'pr-changed', 'merged', 'background-refresh' ],
 })
 export default class PrOverviewTab extends Vue {
 
@@ -676,8 +677,10 @@ export default class PrOverviewTab extends Vue {
 	mergingPr                     = false;
 	mergeConfirmOpen              = false;
 	mergeConfirmUnmetRequirements = false;
-	mergePrError                  = '';
-	private mergePollCancelled    = false;
+	/** Worktrees to hand back once the merge lands, fixed when it is confirmed. */
+	worktreesToResetAfterMerge: PullRequestCheckoutState[] = [];
+	mergePrError               = '';
+	private mergePollCancelled = false;
 
 	closingPr         = false;
 	closeConfirmOpen  = false;
@@ -833,8 +836,12 @@ export default class PrOverviewTab extends Vue {
 		return ms && ms !== 'clean' ? false : this.checks.every(check => this.isCheckPassed(check));
 	}
 
+	get worktreesToResetOnMerge(): PullRequestCheckoutState[] {
+		return this.worktreeToResetOnMerge ? [ this.worktreeToResetOnMerge ] : [];
+	}
+
 	/** A worktree parked on the PR branch is free again once merged, so it goes back to its directory-named branch. */
-	get worktreeToRestoreOnMerge(): PullRequestCheckoutState | null {
+	get worktreeToResetOnMerge(): PullRequestCheckoutState | null {
 		const checkout = this.checkoutState;
 		return !checkout || checkout.isMain || checkout.branch === checkout.label ? null : checkout;
 	}
@@ -847,8 +854,9 @@ export default class PrOverviewTab extends Vue {
 		return this.showApproveAction || this.showMergeAction || this.showCloseAction || this.showDraftToggle;
 	}
 
+	/** Merging origin/dev and its behind count need no checkout, so the row stays for a workspace-less setup too. */
 	get showGitActions(): boolean {
-		return this.showCheckoutAction || this.showLocalGitActions;
+		return this.showCheckoutAction || this.showLocalGitActions || this.showMergeDefaultBranchAction || Boolean(this.defaultBranchBehindText);
 	}
 
 	get checkoutState(): PullRequestCheckoutState | null {
@@ -895,9 +903,22 @@ export default class PrOverviewTab extends Vue {
 		return defaultBranchForPr(this.pr);
 	}
 
-	/** Only offered on a local checkout: the merge happens in that worktree, not on GitHub. */
+	/** A checkout merges in its worktree; anything else merges on GitHub, which can only reach a same-repo branch. */
 	get showMergeDefaultBranchAction(): boolean {
-		return this.showLocalGitActions && Boolean(this.defaultBranch);
+		return Boolean(this.defaultBranch) && (this.showLocalGitActions || this.canMergeDefaultBranchOnGithub);
+	}
+
+	/**
+	 * A fork's branch lives in another repository, where this repository's default branch does not exist. Held
+	 * back until the workspace has been read, so a checked-out pull request never briefly offers the wrong merge.
+	 */
+	get canMergeDefaultBranchOnGithub(): boolean {
+		const pr = this.pr;
+		if (!pr || pr.state !== 'open' || pr.merged || !this.checkoutStatus || this.checkoutState || !pr.head?.ref) {
+			return false;
+		}
+		const headRepo = pr.head?.repo?.full_name;
+		return typeof headRepo === 'string' && headRepo.toLowerCase() === `${this.owner}/${this.repo}`.toLowerCase();
 	}
 
 	/** Commits on the default branch the checkout is missing, or null while that is still unknown. */
@@ -905,10 +926,28 @@ export default class PrOverviewTab extends Vue {
 		return this.localPrStatus?.behindDefaultBranchCount ?? null;
 	}
 
-	/** Right-aligned on the Git Actions row; empty while the count is unknown, so nothing is implied. */
+	/** GitHub's count for the pull request's head commit, for a pull request with no local checkout to count. */
+	get remoteDefaultBranchBehindCount(): number | null {
+		const headSha = this.pr?.head?.sha;
+		if (!headSha || !this.defaultBranch) {
+			return null;
+		}
+		return behindCounts.peek(`${repoKey(this.owner, this.repo)}:${this.defaultBranch}...${headSha}`)?.data ?? null;
+	}
+
+	/**
+	 * Right-aligned on the Git Actions row; empty while the count is unknown, so nothing is implied. A checkout
+	 * is counted locally, since its HEAD can be ahead of the pushed branch; anything else is counted by GitHub.
+	 */
 	get defaultBranchBehindText(): string {
-		const behind = this.defaultBranchBehindCount;
-		if (!this.showMergeDefaultBranchAction || behind == null) {
+		if (!this.pr || this.pr.state !== 'open' || this.pr.merged || !this.defaultBranch) {
+			return '';
+		}
+		if (!this.checkoutStatus) {
+			return '';
+		}
+		const behind = this.checkoutState ? this.defaultBranchBehindCount : this.remoteDefaultBranchBehindCount;
+		if (behind == null) {
 			return '';
 		}
 		if (behind === 0) {
@@ -921,12 +960,19 @@ export default class PrOverviewTab extends Vue {
 		if (this.mergingDefaultBranch || this.committingLocalChanges || this.pushingLocalChanges) {
 			return true;
 		}
+		if (!this.checkoutState) {
+			return this.remoteDefaultBranchBehindCount === 0;
+		}
 		return this.defaultBranchBehindCount === 0 || Boolean(this.localPrStatus?.hasLocalChanges);
 	}
 
 	get mergeDefaultBranchTitle(): string {
-		if (this.defaultBranchBehindCount === 0) {
+		const behind = this.checkoutState ? this.defaultBranchBehindCount : this.remoteDefaultBranchBehindCount;
+		if (behind === 0) {
 			return `Already up to date with origin/${this.defaultBranch}`;
+		}
+		if (!this.checkoutState) {
+			return `Merge the latest origin/${this.defaultBranch} into ${this.pr?.head?.ref} on GitHub`;
 		}
 		if (this.localPrStatus?.hasLocalChanges) {
 			return `Commit or discard local changes before merging origin/${this.defaultBranch}`;
@@ -980,6 +1026,7 @@ export default class PrOverviewTab extends Vue {
 	@Watch('checkoutPath')
 	onCheckoutPathChanged(): void {
 		void this.refreshLocalPrStatus();
+		void this.loadRemoteDefaultBranchBehind();
 	}
 
 	@Watch('checkoutStatus', { immediate : true, deep : true })
@@ -1439,7 +1486,17 @@ export default class PrOverviewTab extends Vue {
 			this.loadComments(force),
 			this.loadReviewDecision(force),
 			this.refreshLocalPrStatus(),
+			this.loadRemoteDefaultBranchBehind(force),
 		]);
+	}
+
+	/** Only asked for when there is no checkout to count from; an open pull request is the only one it means anything for. */
+	async loadRemoteDefaultBranchBehind(force = false): Promise<void> {
+		const headSha = this.pr?.head?.sha;
+		if (this.checkoutState || !headSha || !this.defaultBranch || this.pr.state !== 'open' || this.pr.merged) {
+			return;
+		}
+		await GitHubClient.fetchCommitsBehind(this.owner, this.repo, this.defaultBranch, headSha, force);
 	}
 
 	async loadChecks(force = false): Promise<void> {
@@ -1464,7 +1521,10 @@ export default class PrOverviewTab extends Vue {
 			try {
 				// Forced: the poll runs faster than the record's TTL, and it exists precisely to find out
 				// whether CI has moved — the one thing no version in the store can answer.
-				await GitHubClient.fetchDetailedChecks(this.owner, this.repo, this.prNumber, true);
+				const poll = GitHubClient.fetchDetailedChecks(this.owner, this.repo, this.prNumber, true);
+				// The view's Refresh button spins for as long as the poll runs.
+				this.$emit('background-refresh', poll);
+				await poll;
 				if (!this.hasPendingChecks) {
 					this.stopChecksPolling();
 				}
@@ -1635,15 +1695,16 @@ export default class PrOverviewTab extends Vue {
 		this.mergeConfirmUnmetRequirements = false;
 	}
 
-	async confirmMergePr(): Promise<void> {
+	async confirmMergePr(bypassRules: boolean): Promise<void> {
 		if (this.mergingPr || !this.pr) {
 			return;
 		}
-		this.mergePrError = '';
-		this.mergingPr    = true;
+		this.mergePrError               = '';
+		this.mergingPr                  = true;
+		this.worktreesToResetAfterMerge = this.worktreesToResetOnMerge;
 		let mergeResult: AsyncMergeResult;
 		try {
-			mergeResult = await GitHubClient.mergePullRequestSquash(this.owner, this.repo, this.prNumber);
+			mergeResult = await GitHubClient.mergePullRequestSquash(this.owner, this.repo, this.prNumber, bypassRules);
 		}
 		catch (e: any) {
 			console.error('Failed to merge PR:', e);
@@ -1736,9 +1797,9 @@ export default class PrOverviewTab extends Vue {
 		}
 	}
 
-	/** Restore before reloading so the reloaded checkout status already reflects the freed worktree. */
+	/** Reset before reloading so the reloaded checkout status already reflects the freed worktree. */
 	private async completeMerge(mergedPr: any): Promise<void> {
-		await this.restoreWorktreeAfterMerge();
+		await this.resetWorktreeAfterMerge();
 		await this.refreshAfterMerge(mergedPr);
 	}
 
@@ -1748,17 +1809,22 @@ export default class PrOverviewTab extends Vue {
 		await this.refresh(true);
 	}
 
-	/** Merging retires the PR branch, so hand the worktree back to its own branch at the latest origin/dev. */
-	private async restoreWorktreeAfterMerge(): Promise<void> {
-		const checkout = this.worktreeToRestoreOnMerge;
-		if (!checkout) {
-			return;
+	/**
+	 * Merging retires the PR branch, so each worktree on it goes back to its own branch at the latest origin/dev.
+	 */
+	private async resetWorktreeAfterMerge(): Promise<void> {
+		const failed: string[] = [];
+		for (const checkout of this.worktreesToResetAfterMerge) {
+			try {
+				this.$emit('worktree-changed', await resetWorktreeToNaturalBranch(checkout.path));
+			}
+			catch (error: any) {
+				failed.push(`${checkout.label} (${error.message || 'reset failed'})`);
+			}
 		}
-		try {
-			this.$emit('worktree-changed', await resetWorktreeToNaturalBranch(checkout.path));
-		}
-		catch (error: any) {
-			this.checkoutError = `Merged, but ${checkout.label} could not be restored: ${error.message || 'reset failed'}`;
+		this.worktreesToResetAfterMerge = [];
+		if (failed.length) {
+			this.checkoutError = `Merged, but ${failed.length === 1 ? 'this worktree' : 'these worktrees'} could not be reset: ${failed.join(', ')}`;
 		}
 	}
 
@@ -1932,6 +1998,10 @@ export default class PrOverviewTab extends Vue {
 			this.defaultBranchMergeError = 'Reload this pull request so branch details are available.';
 			return;
 		}
+		if (!this.checkoutState) {
+			await this.mergeDefaultBranchOnGithub(target.headRef, defaultBranch);
+			return;
+		}
 		this.mergingDefaultBranch    = true;
 		this.defaultBranchMergeError = '';
 		this.localGitError           = '';
@@ -1944,6 +2014,34 @@ export default class PrOverviewTab extends Vue {
 		catch (error: any) {
 			this.defaultBranchMergeError = error.message || `Could not merge origin/${defaultBranch}`;
 			this.localGitError           = this.defaultBranchMergeError;
+		}
+		finally {
+			this.mergingDefaultBranch = false;
+		}
+	}
+
+	/**
+	 * The merge commit lands on the pull request's branch straight away, but GitHub can take a moment to move
+	 * the pull request's head onto it, and the view re-reads from that head. So the record is re-read until it
+	 * has, or until it has been long enough that the next refresh can pick it up instead.
+	 */
+	private async mergeDefaultBranchOnGithub(headRef: string, defaultBranch: string): Promise<void> {
+		this.mergingDefaultBranch    = true;
+		this.defaultBranchMergeError = '';
+		try {
+			const mergeSha = await GitHubClient.mergeBranch(this.owner, this.repo, headRef, defaultBranch);
+			for (let attempt = 0; mergeSha && attempt < 5; attempt++) {
+				const pr = await GitHubClient.fetchPRDetail(this.owner, this.repo, this.prNumber, true);
+				if (pr?.head?.sha === mergeSha) {
+					break;
+				}
+				await delay(1000);
+			}
+			this.defaultBranchMergeConfirmOpen = false;
+			this.$emit('pr-changed');
+		}
+		catch (error: any) {
+			this.defaultBranchMergeError = error.message || `Could not merge origin/${defaultBranch}`;
 		}
 		finally {
 			this.mergingDefaultBranch = false;

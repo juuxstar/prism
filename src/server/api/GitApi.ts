@@ -47,6 +47,16 @@ export class GitApi extends DecoratedRouter {
 		res.json(await this.gitService.fetchLocalPullRequestFileContent(req.body?.pr || {}, req.body?.path, req.body?.previousPath, req.body?.status));
 	}
 
+	@Post('/worktree-files')
+	async worktreeFiles(req: Request, res: Response) {
+		res.json(await this.gitService.fetchWorktreeFiles(req.body?.worktreePath));
+	}
+
+	@Post('/worktree-file-content')
+	async worktreeFileContent(req: Request, res: Response) {
+		res.json(await this.gitService.fetchWorktreeFileContent(req.body?.worktreePath, req.body?.path, req.body?.previousPath, req.body?.status));
+	}
+
 	@Post('/local-status')
 	async localStatus(req: Request, res: Response) {
 		res.json(await this.authorizedGitService(req.headers.authorization).fetchLocalPullRequestStatus(req.body?.pr || {}, req.body?.defaultBranch));

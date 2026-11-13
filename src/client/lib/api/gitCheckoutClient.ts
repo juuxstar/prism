@@ -104,6 +104,20 @@ export async function fetchLocalPullRequestFileContent(pr: PullRequestCheckoutTa
 	});
 }
 
+/** Uncommitted changes in a worktree, found by its path rather than by the pull request it holds. */
+export async function fetchWorktreeFiles(worktreePath: string): Promise<PRFile[]> {
+	return postGitJson('/api/git/worktree-files', { worktreePath });
+}
+
+export async function fetchWorktreeFileContent(worktreePath: string, file: PRFile): Promise<LocalPrFileContent> {
+	return postGitJson('/api/git/worktree-file-content', {
+		worktreePath,
+		path         : file.filename,
+		previousPath : file.previous_filename,
+		status       : file.status,
+	});
+}
+
 export async function fetchLocalPullRequestStatus(pr: PullRequestCheckoutTarget, defaultBranch: string): Promise<LocalPrStatus> {
 	return postGitJson('/api/git/local-status', { pr, defaultBranch }, true);
 }

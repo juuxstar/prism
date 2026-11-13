@@ -1,0 +1,170 @@
+/* Header chrome shared by the pull request and worktree detail views. */
+
+.pr-detail-page {
+	/* Auto margins in a flex parent would otherwise shrink the page to its content, such as an HTML preview's frame. */
+	width: 100%;
+	max-width: 100%;
+}
+
+.pr-detail-tab-shell > * {
+	flex: 1;
+	min-height: 0;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.pr-detail-header {
+	background: var(--bg-secondary);
+	border-bottom: 1px solid var(--border);
+}
+
+html[data-color-scheme="light"] .pr-detail-header {
+	background: #e4e7ec;
+}
+
+.pr-detail-back {
+	border: 0;
+	background: transparent;
+	padding: 0;
+	color: var(--text-secondary);
+	text-decoration: none;
+	font-size: 18px;
+	line-height: 1;
+	transition: color var(--transition);
+	cursor: pointer;
+	font-family: inherit;
+
+	&:hover {
+		color: var(--text-primary);
+	}
+}
+
+.pr-detail-title {
+	line-height: 1.2;
+}
+
+.pr-detail-checkout-badge {
+	padding: 2px 8px;
+	border-radius: 20px;
+}
+
+.pr-detail-checkout-badge-current {
+	background: var(--accent-green-bg);
+	color: var(--accent-green);
+}
+
+/* Checked out, but the worktree is not sitting on the latest PR head. */
+.pr-detail-checkout-badge-stale {
+	background: var(--chip-orange-bg);
+	color: var(--accent-orange);
+}
+
+.pr-detail-checkout-badge-none {
+	background: var(--muted-bg);
+	color: var(--text-tertiary);
+}
+
+.pr-detail-open-cursor-btn {
+	min-height: 30px;
+	padding: 5px 10px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+	background: var(--bg-primary);
+	color: var(--text-secondary);
+	font: inherit;
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1;
+	text-decoration: none;
+	transition:
+		color var(--transition),
+		border-color var(--transition),
+		background var(--transition);
+}
+
+.pr-detail-open-cursor-btn:hover {
+	color: var(--text-primary);
+	border-color: var(--text-tertiary);
+	background: var(--bg-tertiary);
+}
+
+.pr-detail-badge {
+	font-size: 12px;
+	font-weight: 600;
+	padding: 2px 8px;
+	border-radius: 20px;
+	white-space: nowrap;
+}
+
+.pr-detail-badge-open {
+	background: var(--accent-green-bg);
+	color: var(--accent-green);
+}
+
+.pr-detail-badge-closed {
+	background: var(--danger-bg-subtle);
+	color: var(--accent-red);
+}
+
+.pr-detail-badge-merged {
+	background: var(--accent-purple-bg);
+	color: var(--accent-purple);
+}
+
+.pr-detail-badge-draft {
+	background: var(--muted-bg);
+	color: var(--text-secondary);
+}
+
+.pr-detail-tabs {
+	background: var(--bg-primary);
+	border-radius: var(--radius-sm);
+	border: 1px solid var(--border);
+}
+
+.pr-detail-tab {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 28px;
+	padding: 4px 10px;
+	border: none;
+	background: transparent;
+	color: var(--text-secondary);
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1;
+	border-radius: 4px;
+	cursor: pointer;
+	transition: all var(--transition);
+	font-family: inherit;
+	white-space: nowrap;
+
+	&:hover {
+		color: var(--text-primary);
+		background: var(--bg-tertiary);
+	}
+
+	&.active {
+		color: var(--text-primary);
+		background: var(--bg-tertiary);
+	}
+}
+
+.pr-detail-tab-count {
+	min-width: 16px;
+	padding: 1px 4px;
+	border-radius: 999px;
+	background: var(--muted-bg);
+	color: var(--text-secondary);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	font-weight: 600;
+	line-height: 1.2;
+	text-align: center;
+}
+
+.pr-detail-tab.active .pr-detail-tab-count {
+	background: var(--bg-primary);
+	color: var(--text-primary);
+}

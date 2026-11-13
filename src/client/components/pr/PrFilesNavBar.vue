@@ -85,24 +85,24 @@
 		>
 			&raquo;
 		</button>
-		<div v-if="showRenderToggle" class="pr-files-render-toggle u-flex u-flex-shrink-0" role="group" aria-label="Markdown diff view">
+		<div v-if="showRenderToggle" class="pr-files-render-toggle u-flex u-flex-shrink-0" role="group" :aria-label="`${renderLabel} diff view`">
 			<button
 				type="button"
 				class="pr-files-render-btn has-tooltip"
-				:class="{ active : !renderMarkdown }"
-				:aria-pressed="!renderMarkdown"
-				data-tooltip="Diff the markdown source"
-				@click="renderMarkdown = false"
+				:class="{ active : !rendered }"
+				:aria-pressed="!rendered"
+				:data-tooltip="`Diff the ${renderLabel} source`"
+				@click="rendered = false"
 			>
 				Source
 			</button>
 			<button
 				type="button"
 				class="pr-files-render-btn has-tooltip"
-				:class="{ active : renderMarkdown }"
-				:aria-pressed="renderMarkdown"
-				data-tooltip="Diff the rendered markdown"
-				@click="renderMarkdown = true"
+				:class="{ active : rendered }"
+				:aria-pressed="rendered"
+				:data-tooltip="`Show the rendered ${renderLabel}`"
+				@click="rendered = true"
 			>
 				Rendered
 			</button>
@@ -127,12 +127,14 @@ const props = defineProps<{
 	files: PRFile[];
 	viewedFiles: Record<string, string>;
 	showViewedControls?: boolean;
-	/** Whether the current file can be shown rendered — markdown whose full contents loaded. */
+	/** Whether the current file can be shown rendered — markdown or HTML whose full contents loaded. */
 	showRenderToggle?: boolean;
+	/** What the toggle's tooltips call the current file's kind, such as "markdown" or "HTML". */
+	renderLabel?: string;
 }>();
 
-const currentIndex   = defineModel<number>('currentIndex', { required : true });
-const renderMarkdown = defineModel<boolean>('renderMarkdown', { default : false });
+const currentIndex = defineModel<number>('currentIndex', { required : true });
+const rendered     = defineModel<boolean>('rendered', { default : false });
 
 const emit = defineEmits<{
 	toggleViewed: [];

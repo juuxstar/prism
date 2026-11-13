@@ -40,11 +40,12 @@
 		<template v-else-if="files.length">
 			<pr-files-nav-bar
 				v-model:current-index="currentIndex"
-				v-model:render-markdown="renderMarkdown"
+				v-model:rendered="renderPreview"
 				:files="files"
 				:viewed-files="viewedFiles"
 				:show-viewed-controls="viewedEnabled"
-				:show-render-toggle="canRenderMarkdown"
+				:show-render-toggle="canRenderPreview"
+				:render-label="isHtmlFile ? 'HTML' : 'markdown'"
 				@toggle-viewed="toggleViewed"
 				@pair-files="$emit('pair-files', $event)"
 				@unpair-files="$emit('unpair-files', $event)"
@@ -72,7 +73,12 @@
 			</div>
 
 			<div v-else-if="showRenderedMarkdown" class="pr-diff-viewer" :class="{ 'pr-diff-viewer-split' : !isAddedOrRemoved }">
-				<pr-markdown-diff ref="markdownDiff" :left-source="markdownLeftSource" :right-source="markdownRightSource" />
+				<pr-markdown-diff ref="markdownDiff" :left-source="renderLeftSource" :right-source="renderRightSource" />
+			</div>
+
+			<!-- Always the flex column, even for one file: the frames scroll themselves, so they must fill the viewer. -->
+			<div v-else-if="showRenderedHtml" class="pr-diff-viewer pr-diff-viewer-split">
+				<pr-html-preview :split="!isAddedOrRemoved" :left-source="renderLeftSource" :right-source="renderRightSource" />
 			</div>
 
 			<div v-else-if="isAddedMarkdownFile" class="pr-diff-viewer pr-diff-viewer-split">
@@ -231,6 +237,7 @@ import DiffMinimap                            from '@/components/pr/DiffMinimap.
 import PrDiffTable                            from '@/components/pr/PrDiffTable.vue';
 import PrFileSearchBar                        from '@/components/pr/PrFileSearchBar.vue';
 import PrFilesNavBar                          from '@/components/pr/PrFilesNavBar.vue';
+import PrHtmlPreview                          from '@/components/pr/PrHtmlPreview.vue';
 import PrMarkdownDiff                         from '@/components/pr/PrMarkdownDiff.vue';
 import PrMediaViewer                          from '@/components/pr/PrMediaViewer.vue';
 import type { PendingComment, PRFile, PullRequestLocation, ReviewComment }                       from '@/lib/api/githubClient';
@@ -263,7 +270,7 @@ export interface PrFileContent {
 export type PrFileContentLoader = (file: PRFile) => Promise<PrFileContent>;
 
 @Component({
-	components : { DiffMinimap, PrDiffTable, PrFileSearchBar, PrFilesNavBar, PrMarkdownDiff, PrMediaViewer },
+	components : { DiffMinimap, PrDiffTable, PrFileSearchBar, PrFilesNavBar, PrHtmlPreview, PrMarkdownDiff, PrMediaViewer },
 	emits      : [ 'update:fileIndex', 'update:viewed', 'all-viewed', 'add-pending', 'remove-pending', 'edit-pending', 'thread-focus-handled', 'pair-files', 'unpair-files', 'dismiss-pair-error' ],
 })
 export default class PrFilesTab extends Vue {
@@ -302,7 +309,7 @@ export default class PrFilesTab extends Vue {
 	lineHeight                         = 16.8;
 	virtualScrollTop                   = 0;
 	/** Sticky across files, so a reviewer reading a set of docs stays in whichever view they chose. */
-	renderMarkdown                     = false;
+	renderPreview                      = false;
 
 	searchOpen           = false;
 	/** Kept when the bar closes, so re-opening offers the last query the way a browser's find does. */
@@ -468,20 +475,32 @@ export default class PrFilesTab extends Vue {
 		return /\.(md|markdown)$/i.test(this.currentFile?.filename ?? '');
 	}
 
+	get isHtmlFile(): boolean {
+		return /\.html?$/i.test(this.currentFile?.filename ?? '');
+	}
+
 	/** The rendered view needs whole files, not just the patch, so the toggle waits for the contents. */
-	get canRenderMarkdown(): boolean {
-		return this.isMarkdownFile && this.hasFullContent;
+	get canRenderPreview(): boolean {
+		return (this.isMarkdownFile || this.isHtmlFile) && this.hasFullContent;
+	}
+
+	get showRenderedPreview(): boolean {
+		return this.canRenderPreview && this.renderPreview;
 	}
 
 	get showRenderedMarkdown(): boolean {
-		return this.canRenderMarkdown && this.renderMarkdown;
+		return this.showRenderedPreview && this.isMarkdownFile;
 	}
 
-	get markdownLeftSource(): string | null {
+	get showRenderedHtml(): boolean {
+		return this.showRenderedPreview && this.isHtmlFile;
+	}
+
+	get renderLeftSource(): string | null {
 		return this.currentFile?.status === 'added' ? null : this.baseContent;
 	}
 
-	get markdownRightSource(): string | null {
+	get renderRightSource(): string | null {
 		return this.currentFile?.status === 'removed' ? null : this.headContent;
 	}
 
@@ -1381,7 +1400,7 @@ export default class PrFilesTab extends Vue {
 
 	/** True while the viewer is the transform-driven split, where nothing can be reached with `scrollIntoView`. */
 	get usesVirtualSplitScroll(): boolean {
-		if (!this.hasFullContent || this.isAddedOrRemoved || this.showRenderedMarkdown || this.viewportHeight <= 10) {
+		if (!this.hasFullContent || this.isAddedOrRemoved || this.showRenderedPreview || this.viewportHeight <= 10) {
 			return false;
 		}
 		return maxVirtualScrollTop(this.scrollSegments(), this.viewportHeight, this.lineHeight) > 0;
@@ -1399,7 +1418,7 @@ export default class PrFilesTab extends Vue {
 
 	/** Anything that re-renders the viewer detaches the collected ranges, so they have to be gathered again. */
 	get searchContentSignature(): string {
-		return [ this.currentIndex, this.contentLoading, this.showRenderedMarkdown, this.hasFullContent, this.files.length ].join('|');
+		return [ this.currentIndex, this.contentLoading, this.showRenderedPreview, this.hasFullContent, this.files.length ].join('|');
 	}
 
 	@Watch('searchQuery')
