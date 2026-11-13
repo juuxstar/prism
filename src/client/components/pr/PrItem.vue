@@ -1,5 +1,11 @@
 <template>
-	<div class="pr-item-wrap u-relative">
+	<div
+		class="pr-item-wrap u-relative"
+		:class="{ 'pr-item-stack-hot' : stackHot }"
+		@mouseenter="hoverStack(true)"
+		@mouseleave="hoverStack(false)"
+	>
+		<span v-if="stack && grouped" class="pr-stack-dot" aria-hidden="true"></span>
 		<a
 			class="pr-item u-flex u-gap-3-5"
 			:href="detailUrl"
@@ -25,6 +31,16 @@
 					<span v-for="label in visibleLabels" :key="label.id || label.name" class="pr-label" :style="labelStyle(label)">{{ label.name }}</span>
 				</div>
 				<div class="pr-meta u-flex u-items-center u-gap-2 u-fs-13 u-text-tertiary u-flex-wrap">
+					<template v-if="stack && pr.base">
+						<span class="pr-stack-base u-font-mono u-fs-11" :title="'Merges into ' + pr.base.ref">&rarr; {{ pr.base.ref }}</span>
+						<span class="pr-meta-sep">&middot;</span>
+					</template>
+					<template v-if="stack && !grouped">
+						<span class="pr-stack-chip u-inline-flex u-items-center u-gap-1 u-fs-11 u-fw-600 u-whitespace-nowrap" :title="stackTitle">
+							<span class="u-flex u-items-center" aria-hidden="true" v-html="$icon('stack', 11)"></span>{{ stackPosition }} of {{ stack.members.length }}
+						</span>
+						<span class="pr-meta-sep">&middot;</span>
+					</template>
 					<template v-if="showRepo">
 						<span class="pr-repo u-text-secondary u-fw-500">{{ repo }}</span>
 						<span class="pr-meta-sep">&middot;</span>
@@ -103,6 +119,8 @@ import GitHubClient, { isPullRequestConflicted }             from '@/lib/api/git
 import { isPwaDisplayMode }         from '@/lib/displayMode';
 import { iconSvg }                  from '@/lib/icons';
 import { isPinned, togglePinnedPr } from '@/lib/pinnedPrs';
+import type { PrStack }             from '@/lib/prStacks';
+import { stackHover }               from '@/lib/prStacks';
 import { timeAgo }                  from '@/lib/utils';
 
 import { Component, Prop, Vue } from 'vue-facing-decorator';
@@ -123,8 +141,35 @@ export default class PrItem extends Vue {
 	@Prop({ default : () => new Set<string>() }) readonly hiddenLabels!: Set<string>;
 	@Prop({ required : true }) readonly showRepo!: boolean;
 	@Prop({ default : null }) readonly checkoutStatus!: GitWorkspaceStatus | null;
+	/** The GitHub stack this PR is part of, if any. */
+	@Prop({ default : null }) readonly stack!: PrStack | null;
+	/** Shown inside its stack's group, where the rail already says which stack it is part of. */
+	@Prop({ type : Boolean, default : false }) readonly grouped!: boolean;
 
 	readonly timeAgo = timeAgo;
+
+	get stackPosition(): number {
+		return this.stack ? this.stack.members.findIndex(member => member.id === this.pr.id) + 1 : 0;
+	}
+
+	get stackTitle(): string {
+		if (!this.stack) {
+			return '';
+		}
+		const order = this.stack.members.map((member, i) => `${i + 1}. #${member.number} ${member.title}`).join('\n');
+		return `Stack ${this.stack.name}, in merge order:\n${order}`;
+	}
+
+	/** A lone stacked card lights up while another member of its stack is hovered, wherever that member is. */
+	get stackHot(): boolean {
+		return Boolean(this.stack && !this.grouped && stackHover.key === this.stack.key);
+	}
+
+	hoverStack(entering: boolean) {
+		if (this.stack && !this.grouped) {
+			stackHover.key = entering ? this.stack.key : '';
+		}
+	}
 
 	get authorName(): string {
 		return GitHubClient.getFirstName(this.pr.user.login);
@@ -299,6 +344,38 @@ export default class PrItem extends Vue {
 	background: var(--bg-tertiary);
 	margin: 0 -12px;
 	padding: var(--u-4) 38px var(--u-4) var(--u-3);
+}
+
+.pr-stack-dot {
+	top: 18px;
+}
+
+.pr-stack-base {
+	color: var(--accent-blue);
+}
+
+.pr-stack-chip {
+	color: var(--accent-blue);
+	background: var(--accent-blue-muted);
+	padding: 1px var(--u-1-5);
+	border-radius: var(--radius-sm);
+}
+
+.pr-item-stack-hot .pr-item {
+	box-shadow: inset 2px 0 0 var(--accent-blue);
+	background: var(--accent-blue-muted);
+}
+
+.pr-item-flash {
+	animation: pr-item-flash 1.2s ease-out;
+}
+
+@keyframes pr-item-flash {
+	0%,
+	30% {
+		background: var(--accent-blue-muted);
+		box-shadow: inset 2px 0 0 var(--accent-blue);
+	}
 }
 
 .pr-pin-btn {

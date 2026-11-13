@@ -24,6 +24,32 @@ export interface GitWorkspaceStatus {
 	error?: string;
 }
 
+export interface RestackRequest {
+	repo: string;
+	baseRef: string;
+	mergedNumber: number;
+	mergedHeadSha: string;
+	/** Parents before children; `parent` is the index of the layer below, or -1 for one on the merged PR. */
+	layers: StackLayer[];
+}
+
+export interface StackLayer {
+	number: number;
+	title?: string;
+	headRef: string;
+	headSha: string;
+	baseRef?: string;
+	parent: number;
+}
+
+export interface RestackResult {
+	number: number;
+	headRef: string;
+	status: 'rebased' | 'conflict' | 'changed' | 'failed' | 'skipped';
+	newSha?: string;
+	message?: string;
+}
+
 export interface PullRequestCheckoutTarget {
 	headRepo: string;
 	baseRepo?: string;
@@ -85,6 +111,11 @@ export async function checkoutPullRequestBranch(pr: PullRequestCheckoutTarget, w
 
 export async function resetWorktreeToNaturalBranch(worktreePath: string): Promise<GitWorkspaceStatus> {
 	return postGitJson('/api/git/reset-worktree', { worktreePath }, true);
+}
+
+/** Rebase the PRs left above a merged stack bottom onto what it merged into, and force-push each. */
+export async function restackPullRequests(request: RestackRequest): Promise<RestackResult[]> {
+	return postGitJson('/api/git/restack', request, true);
 }
 
 export async function pullWorktreeBranch(worktreePath: string): Promise<GitWorkspaceStatus> {

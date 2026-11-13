@@ -11,6 +11,19 @@
 			<span class="pr-merge-confirm-repo">{{ owner }}/{{ repo }}</span>
 			<strong>#{{ prNumber }}</strong> into <strong>{{ baseRef }}</strong>.
 		</p>
+		<template v-if="upstack.length">
+			<p class="pr-merge-confirm-body">
+				{{ upstack.length === 1 ? 'This PR is' : 'These PRs are' }} stacked on it and stay open. Once it merges, PRism rebases
+				{{ upstack.length === 1 ? 'it' : 'each' }} onto the layer below, the lowest onto <strong>{{ baseRef }}</strong>, and
+				force-pushes, so {{ upstack.length === 1 ? 'it shows' : 'each shows' }} only its own changes:
+			</p>
+			<ul class="pr-merge-confirm-stack u-flex u-flex-col u-gap-1">
+				<li v-for="layer in upstack" :key="layer.number" class="u-flex u-items-baseline u-gap-2 u-min-w-0">
+					<strong class="u-flex-shrink-0">#{{ layer.number }}</strong>
+					<span class="u-min-w-0 u-truncate">{{ layer.title }}</span>
+				</li>
+			</ul>
+		</template>
 		<p v-if="resetWorktreeLabels.length" class="pr-merge-confirm-body">
 			<template v-if="resetWorktreeLabels.length === 1">
 				The <strong>{{ resetWorktreeLabels[0] }}</strong> worktree will then be reset to its <strong>{{ resetWorktreeLabels[0] }}</strong>
@@ -53,6 +66,8 @@ const props = defineProps<{
 	repo: string;
 	prNumber: number;
 	baseRef: string;
+	/** Open PRs stacked on this one, lowest first; they are rebased once it merges. */
+	upstack: { number: number; title?: string }[];
 	unmetRequirements: boolean;
 	resetWorktreeLabels: string[];
 	merging: boolean;
@@ -68,3 +83,11 @@ watch(() => props.open, open => {
 	}
 });
 </script>
+
+<style>
+.pr-merge-confirm-stack {
+	margin: 0 0 var(--u-3);
+	padding: 0 0 0 var(--u-4);
+	font-size: 13px;
+}
+</style>

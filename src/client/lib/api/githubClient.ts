@@ -1,3 +1,4 @@
+import type { StackLayer }                  from '@/lib/api/gitCheckoutClient';
 import type { BlobTarget }                  from '@/lib/store/blobCache';
 import { clearBlobs, peekBlob, storeBlob }  from '@/lib/store/blobCache';
 import type { ReviewDecision, ViewedState } from '@/lib/store/prStore';
@@ -827,9 +828,13 @@ class GitHubAPI {
 	 * route), and `bypass_rules` on the async endpoint covers rulesets alone. So the synchronous merge goes
 	 * first, and only when it is refused does the async one follow. Either goes in directly: queueing it would
 	 * hand it back to the rules it is meant to skip.
+	 *
+	 * For a PR in a native stack, `stacked` must be set: only the async endpoint merges a stacked PR. PRism merges
+	 * only the bottom of a stack, so nothing else merges along with it.
 	 */
-	async mergePullRequestSquash(owner: string, repo: string, number: number, bypassRules = false): Promise<AsyncMergeResult> {
-		if (bypassRules) {
+	async mergePullRequestSquash(owner: string, repo: string, number: number, bypassRules = false, stacked = false): Promise<AsyncMergeResult> {
+		// The synchronous endpoint refuses stacked PRs outright, so for one there is no admin route to try first.
+		if (bypassRules && !stacked) {
 			const merged = await this.mergePullRequestSquashAsAdmin(owner, repo, number);
 			if (merged) {
 				return merged;
@@ -862,7 +867,7 @@ class GitHubAPI {
 	/**
 	 * Squash-merge through the synchronous endpoint, which lets a repository admin past classic branch protection
 	 * when it is not enforced for admins. Returns null when GitHub refuses the merge, so the caller can try the
-	 * async endpoint's ruleset bypass instead.
+	 * async endpoint's ruleset bypass instead; a stacked pull request is refused here too and goes the same way.
 	 */
 	private async mergePullRequestSquashAsAdmin(owner: string, repo: string, number: number): Promise<AsyncMergeResult | null> {
 		const response = await fetch(`${this.apiBase}/repos/${owner}/${repo}/pulls/${number}/merge`, {
@@ -885,6 +890,118 @@ class GitHubAPI {
 		return body.merged === false ? null : { status : 'merged', details : { sha : body.sha } };
 	}
 
+	/**
+	 * The native GitHub stack a pull request belongs to, or null when it is in none. A stacked PR merges only through
+	 * the async endpoint, and one with an open PR below it has to wait for that PR to merge first.
+	 *
+	 * Stacks are a newer GitHub feature: on a host whose schema lacks the fields the query fails, and that reads
+	 * as no stack, which is what such a PR is.
+	 */
+	async fetchPullRequestStack(owner: string, repo: string, number: number): Promise<PullRequestStackInfo | null> {
+		const QUERY = `
+		query($owner: String!, $repo: String!, $number: Int!) {
+			repository(owner: $owner, name: $repo) {
+				pullRequest(number: $number) {
+					stackEntry { position }
+					stack {
+						size
+						baseRefName
+						entries(first: 100) {
+							nodes {
+								position
+								pullRequest {
+									number
+									title
+									state
+									merged
+									isDraft
+									reviewDecision
+									headRefName
+									headRefOid
+									headRepository { nameWithOwner }
+									baseRefName
+									baseRepository { nameWithOwner }
+									commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+								}
+							}
+						}
+					}
+				}
+			}
+		}`;
+		let node: any;
+		try {
+			node = (await this.graphql(QUERY, { owner, repo, number })).repository?.pullRequest;
+		}
+		catch {
+			return null;
+		}
+		const stack    = node?.stack;
+		const position = node?.stackEntry?.position;
+		if (!stack || typeof position !== 'number') {
+			return null;
+		}
+		const entries = (stack.entries?.nodes || [])
+			.filter((entry: any) => entry?.pullRequest)
+			.map((entry: any): PullRequestStackEntry => {
+				const pr = entry.pullRequest;
+				return {
+					position       : entry.position,
+					number         : pr.number,
+					title          : pr.title || '',
+					open           : pr.state === 'OPEN' && !pr.merged,
+					draft          : Boolean(pr.isDraft),
+					reviewDecision : pr.reviewDecision ?? null,
+					checksState    : pr.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state ?? null,
+					head           : refDescriptor(pr.headRepository, pr.headRefName, pr.headRefOid),
+					base           : refDescriptor(pr.baseRepository, pr.baseRefName, null),
+				};
+			})
+			.sort((a: PullRequestStackEntry, b: PullRequestStackEntry) => a.position - b.position);
+		return { baseRef : stack.baseRefName, size : stack.size, position, entries };
+	}
+
+	/**
+	 * The open pull request whose head branch this one targets, or null when its base is a plain branch. A PR with
+	 * one sits higher in a stack — native or hand-made — and waits for it: a stack merges from the bottom up.
+	 */
+	async fetchPullRequestBelow(owner: string, repo: string, baseRef: string): Promise<{ number: number; title: string } | null> {
+		const prs   = await this.apiFetch(`/repos/${owner}/${repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${baseRef}`)}&per_page=1`);
+		const below = Array.isArray(prs) ? prs[0] : null;
+		return below ? { number : below.number, title : below.title } : null;
+	}
+
+	/**
+	 * Every open pull request stacked on `headRef`, directly or through another, parents before children. These are
+	 * the layers to rebase once the PR with that head merges; a fork's PR is left out, as PRism cannot push to it.
+	 */
+	async fetchStackLayersAbove(owner: string, repo: string, headRef: string): Promise<StackLayer[]> {
+		const layers: StackLayer[]                     = [];
+		const queue: { ref: string; parent: number }[] = [ { ref : headRef, parent : -1 } ];
+		const seen = new Set<string>([ headRef ]);
+		for (let next = 0; next < queue.length; next++) {
+			const { ref, parent } = queue[next];
+			const children        = await this.fetchAllPages(`/repos/${owner}/${repo}/pulls?state=open&base=${encodeURIComponent(ref)}&sort=created&direction=asc`);
+			for (const child of children) {
+				const ownRepo = child.head?.repo?.full_name?.toLowerCase() === `${owner}/${repo}`.toLowerCase();
+				if (!ownRepo || seen.has(child.head.ref)) {
+					continue;
+				}
+				seen.add(child.head.ref);
+				layers.push({
+					number  : child.number,
+					title   : child.title,
+					headRef : child.head.ref,
+					headSha : child.head.sha,
+					baseRef : ref,
+					parent,
+				});
+				queue.push({ ref : child.head.ref, parent : layers.length - 1 });
+			}
+		}
+		return layers;
+	}
+
 	/** Get the current result of an accepted asynchronous pull-request merge. */
 	async fetchAsyncMergeResult(owner: string, repo: string, number: number, uuid: string): Promise<AsyncMergeResult> {
 		return this.apiFetch(`/repos/${owner}/${repo}/pulls/${number}/merge-async/${encodeURIComponent(uuid)}?prism_refresh=${Date.now()}`, {
@@ -897,7 +1014,7 @@ class GitHubAPI {
 	}
 
 	/** PATCH pull request (title, state, etc.). Returns updated PR JSON. Draft changes use `setPullRequestDraft`. */
-	async updatePullRequest(owner: string, repo: string, number: number, patch: { title?: string; state?: 'open' | 'closed' }): Promise<any> {
+	async updatePullRequest(owner: string, repo: string, number: number, patch: { title?: string; state?: 'open' | 'closed'; base?: string }): Promise<any> {
 		const response = await fetch(`${this.apiBase}/repos/${owner}/${repo}/pulls/${number}`, {
 			method  : 'PATCH',
 			headers : {
@@ -1837,6 +1954,30 @@ export interface PRMergeability {
 export interface WorktreeCheckoutTarget {
 	branch: string;
 	remoteRepos: string[];
+}
+
+export interface PullRequestStackInfo {
+	/** The branch the whole stack merges into — usually the default branch, not the PR's own base. */
+	baseRef: string;
+	size: number;
+	/** This PR's place in the stack; 1 is the bottom, next to the base branch. */
+	position: number;
+	/** Every PR in the stack, bottom first. */
+	entries: PullRequestStackEntry[];
+}
+
+export interface PullRequestStackEntry {
+	position: number;
+	number: number;
+	title: string;
+	open: boolean;
+	draft: boolean;
+	reviewDecision: string | null;
+	/** The head commit's combined check state (`SUCCESS`, `FAILURE`, `PENDING`, …), or null with no checks. */
+	checksState: string | null;
+	/** In the `head`/`base` shape the checkout matching reads. */
+	head: { ref: string; sha: string; repo: { full_name: string } } | null;
+	base: { ref: string; sha: string; repo: { full_name: string } } | null;
 }
 
 export interface AsyncMergeResult {

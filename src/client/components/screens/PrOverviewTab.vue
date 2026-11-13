@@ -25,15 +25,15 @@
 							<span
 								v-if="showMergeAction"
 								class="pr-detail-control-wrap has-tooltip u-inline-flex u-items-center u-relative"
-								data-tooltip="Squash all commits into one and merge into the base branch (same as GitHub's squash merge)."
+								:data-tooltip="mergeTooltip"
 							>
 								<button
 									type="button"
 									class="pr-overview-action-btn pr-overview-action-merge u-inline-flex u-items-center u-gap-1 u-py-1-5 u-px-3 u-fs-13 u-fw-600 u-cursor-pointer u-whitespace-nowrap"
-									:disabled="mergingPr"
+									:disabled="mergingPr || loadingMergeStack || Boolean(prBelow)"
 									@click="openMergeConfirm"
 								>
-									<span v-if="mergingPr" class="async-loader"></span>
+									<span v-if="mergingPr || loadingMergeStack" class="async-loader"></span>
 									<template v-else>Merge</template>
 								</button>
 							</span>
@@ -486,7 +486,8 @@
 				:owner="owner"
 				:repo="repo"
 				:pr-number="prNumber"
-				:base-ref="pr.base.ref"
+				:base-ref="mergeTargetRef"
+				:upstack="upstackLayers"
 				:unmet-requirements="mergeConfirmUnmetRequirements"
 				:reset-worktree-labels="worktreesToResetOnMerge.map(checkout => checkout.label)"
 				:merging="mergingPr"
@@ -527,6 +528,13 @@
 				title-id="pr-merge-error-title"
 				:message="mergePrError"
 				@close="mergePrError = ''"
+			/>
+			<pr-error-modal
+				:open="Boolean(restackError)"
+				title="Merged, but the stack needs a hand"
+				title-id="pr-restack-error-title"
+				:message="restackError"
+				@close="restackError = ''"
 			/>
 			<pr-modal-dialog
 				:open="localCommitModalOpen"
@@ -571,13 +579,14 @@ import PrDefaultBranchMergeConfirmModal from '@/components/pr/PrDefaultBranchMer
 import PrErrorModal                     from '@/components/pr/PrErrorModal.vue';
 import PrMergeConfirmModal              from '@/components/pr/PrMergeConfirmModal.vue';
 import PrModalDialog                    from '@/components/pr/PrModalDialog.vue';
-import type { GitCheckout, GitWorkspaceStatus, LocalPrStatus, PullRequestCheckoutState } from '@/lib/api/gitCheckoutClient';
+import type { GitCheckout, GitWorkspaceStatus, LocalPrStatus, PullRequestCheckoutState, StackLayer } from '@/lib/api/gitCheckoutClient';
 import {
 	checkoutPullRequestBranch, checkoutStateForPr, checkoutTargetForPr, commitLocalPullRequestChanges, defaultBranchForPr,
-	fetchLocalPullRequestStatus, mergeDefaultBranchIntoPullRequest, pushLocalPullRequestChanges, resetWorktreeToNaturalBranch
+	fetchLocalPullRequestStatus, mergeDefaultBranchIntoPullRequest, pushLocalPullRequestChanges, resetWorktreeToNaturalBranch, restackPullRequests
 } from '@/lib/api/gitCheckoutClient';
 import type {
-	AsyncMergeResult, CheckAnnotation, CheckRunDetail, IssueComment, PullRequestLocation, RepoLabel, ReviewComment, TestFailure
+	AsyncMergeResult, CheckAnnotation, CheckRunDetail, IssueComment, PullRequestLocation, PullRequestStackInfo, RepoLabel, ReviewComment,
+	TestFailure
 } from '@/lib/api/githubClient';
 import GitHubClient, { isPullRequestConflicted, stripCommentTypePrefix } from '@/lib/api/githubClient';
 import type { CommentThread }   from '@/lib/diff/prDiffTypes';
@@ -677,9 +686,19 @@ export default class PrOverviewTab extends Vue {
 	mergingPr                     = false;
 	mergeConfirmOpen              = false;
 	mergeConfirmUnmetRequirements = false;
-	/** Worktrees to hand back once the merge lands, fixed when it is confirmed. */
+	/** The native GitHub stack this PR is in; GitHub merges a stacked PR only through its async endpoint. */
+	prStack: PullRequestStackInfo | null = null;
+	/** The open PR this one is stacked on, native stack or hand-made: it has to merge first. */
+	prBelow: { number: number; title: string } | null = null;
+	/** The open PRs stacked on this one, read when the merge dialog opens: they are rebased once it merges. */
+	upstackLayers: StackLayer[] = [];
+	loadingMergeStack           = false;
+	/** Worktrees to hand back once the merge lands, fixed when it is confirmed: the stack is gone afterwards. */
 	worktreesToResetAfterMerge: PullRequestCheckoutState[] = [];
+	/** What the merge leaves to rebase, fixed when it is confirmed: GitHub retargets the layers right after. */
+	pendingRestack: { mergedHeadSha: string; baseRef: string; layers: StackLayer[] } | null = null;
 	mergePrError               = '';
+	restackError               = '';
 	private mergePollCancelled = false;
 
 	closingPr         = false;
@@ -834,6 +853,18 @@ export default class PrOverviewTab extends Vue {
 		}
 		const ms = this.pr.mergeable_state as string | undefined;
 		return ms && ms !== 'clean' ? false : this.checks.every(check => this.isCheckPassed(check));
+	}
+
+	/** Where the merge lands: the PR's own base, which for the bottom of a stack is the stack's base. */
+	get mergeTargetRef(): string {
+		return this.pr?.base?.ref || '';
+	}
+
+	get mergeTooltip(): string {
+		if (this.prBelow) {
+			return `Stacked on #${this.prBelow.number}, which has to merge first: a stack merges from the bottom up.`;
+		}
+		return "Squash all commits into one and merge into the base branch (same as GitHub's squash merge).";
 	}
 
 	get worktreesToResetOnMerge(): PullRequestCheckoutState[] {
@@ -1485,6 +1516,7 @@ export default class PrOverviewTab extends Vue {
 			this.loadRepoLabels(force),
 			this.loadComments(force),
 			this.loadReviewDecision(force),
+			this.loadStack(),
 			this.refreshLocalPrStatus(),
 			this.loadRemoteDefaultBranchBehind(force),
 		]);
@@ -1557,6 +1589,36 @@ export default class PrOverviewTab extends Vue {
 		finally {
 			this.commentsLoading = false;
 		}
+	}
+
+	/** Read with the rest of the tab so the Merge button is held back up front on a PR higher in a stack. */
+	async loadStack(): Promise<void> {
+		const pr = this.pr;
+		if (!pr || pr.state !== 'open' || pr.merged) {
+			this.prStack = null;
+			this.prBelow = null;
+			return;
+		}
+		this.prStack = await GitHubClient.fetchPullRequestStack(this.owner, this.repo, this.prNumber);
+		const stack  = this.prStack;
+		const below  = stack?.entries.find(entry => entry.open && entry.position === stack.position - 1);
+		if (below) {
+			this.prBelow = { number : below.number, title : below.title };
+		}
+		else {
+			// A hand-made stack: the base is another open PR's head branch.
+			const base   = pr.base?.ref;
+			this.prBelow = !stack && base && base !== this.defaultBranch
+				? await GitHubClient.fetchPullRequestBelow(this.owner, this.repo, base).catch(() => null)
+				: null;
+		}
+	}
+
+	/** The PRs that sit on this one and must be rebased once it merges. */
+	async loadUpstack(): Promise<void> {
+		const head         = this.pr?.head;
+		const ownRepo      = head?.repo?.full_name?.toLowerCase() === `${this.owner}/${this.repo}`.toLowerCase();
+		this.upstackLayers = head?.ref && ownRepo ? await GitHubClient.fetchStackLayersAbove(this.owner, this.repo, head.ref) : [];
 	}
 
 	async loadReviewDecision(force = false): Promise<void> {
@@ -1678,8 +1740,23 @@ export default class PrOverviewTab extends Vue {
 		}
 	}
 
-	openMergeConfirm(): void {
+	async openMergeConfirm(): Promise<void> {
 		if (this.mergingPr || !this.pr) {
+			return;
+		}
+		// Read fresh: the stack around this PR can change at any moment.
+		this.loadingMergeStack = true;
+		try {
+			await Promise.all([ this.loadStack(), this.loadUpstack() ]);
+		}
+		catch (error: any) {
+			this.mergePrError = `Could not read the PRs stacked on this one: ${error?.message || 'unknown error'}`;
+			return;
+		}
+		finally {
+			this.loadingMergeStack = false;
+		}
+		if (this.prBelow) {
 			return;
 		}
 		this.mergePrError                  = '';
@@ -1702,9 +1779,12 @@ export default class PrOverviewTab extends Vue {
 		this.mergePrError               = '';
 		this.mergingPr                  = true;
 		this.worktreesToResetAfterMerge = this.worktreesToResetOnMerge;
+		this.pendingRestack             = this.upstackLayers.length && this.pr.head?.sha
+			? { mergedHeadSha : this.pr.head.sha, baseRef : this.mergeTargetRef, layers : this.upstackLayers }
+			: null;
 		let mergeResult: AsyncMergeResult;
 		try {
-			mergeResult = await GitHubClient.mergePullRequestSquash(this.owner, this.repo, this.prNumber, bypassRules);
+			mergeResult = await GitHubClient.mergePullRequestSquash(this.owner, this.repo, this.prNumber, bypassRules, Boolean(this.prStack));
 		}
 		catch (e: any) {
 			console.error('Failed to merge PR:', e);
@@ -1797,10 +1877,65 @@ export default class PrOverviewTab extends Vue {
 		}
 	}
 
-	/** Reset before reloading so the reloaded checkout status already reflects the freed worktree. */
+	/** Reset and restack before reloading, so the reloaded view already shows the freed worktree and new bases. */
 	private async completeMerge(mergedPr: any): Promise<void> {
 		await this.resetWorktreeAfterMerge();
+		await this.restackAfterMerge();
 		await this.refreshAfterMerge(mergedPr);
+	}
+
+	/**
+	 * The squash replaced this PR's commits with one new commit, so every PR stacked on it still carries the
+	 * originals. Rebase them, then point the ones that sat directly on this PR at the branch it merged into:
+	 * GitHub retargets a native stack itself, but a hand-made one only when the merged branch is deleted.
+	 */
+	private async restackAfterMerge(): Promise<void> {
+		const restack       = this.pendingRestack;
+		this.pendingRestack = null;
+		if (!restack) {
+			return;
+		}
+		const problems: string[] = [];
+		let results;
+		try {
+			results = await restackPullRequests({
+				repo          : `${this.owner}/${this.repo}`,
+				baseRef       : restack.baseRef,
+				mergedNumber  : this.prNumber,
+				mergedHeadSha : restack.mergedHeadSha,
+				layers        : restack.layers.map(({ number, headRef, headSha, parent }) => ({ number, headRef, headSha, parent })),
+			});
+		}
+		catch (error: any) {
+			const numbers     = restack.layers.map(layer => `#${layer.number}`).join(', ');
+			this.restackError = `The PRs stacked on this one (${numbers}) were not rebased: ${error?.message || 'unknown error'}`;
+			return;
+		}
+
+		for (const result of results) {
+			const layer = restack.layers.find(item => item.number === result.number);
+			if (result.status !== 'rebased') {
+				problems.push(`#${result.number} not rebased: ${result.message || result.status}`);
+				continue;
+			}
+			if (result.message) {
+				problems.push(`#${result.number}: ${result.message}`);
+			}
+			if (layer?.parent === -1) {
+				try {
+					const detail = await GitHubClient.fetchPRDetail(this.owner, this.repo, result.number, true);
+					if (detail?.base?.ref !== restack.baseRef) {
+						await GitHubClient.updatePullRequest(this.owner, this.repo, result.number, { base : restack.baseRef });
+					}
+				}
+				catch (error: any) {
+					problems.push(`#${result.number} was rebased but still targets ${layer.baseRef}: ${error?.message || 'retarget failed'}`);
+				}
+			}
+		}
+		if (problems.length) {
+			this.restackError = problems.join('\n');
+		}
 	}
 
 	/** The view re-reads the pull request, from `mergedPr` when there is one; this tab re-reads its own panels. */
@@ -1810,7 +1945,8 @@ export default class PrOverviewTab extends Vue {
 	}
 
 	/**
-	 * Merging retires the PR branch, so each worktree on it goes back to its own branch at the latest origin/dev.
+	 * Merging retires the PR branch — and, for a stacked PR, the branches of the PRs that merged with it — so each
+	 * worktree on one goes back to its own branch at the latest origin/dev.
 	 */
 	private async resetWorktreeAfterMerge(): Promise<void> {
 		const failed: string[] = [];

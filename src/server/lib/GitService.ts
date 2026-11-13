@@ -11,6 +11,9 @@ const execFileAsync = promisify(execFile);
 /** Orders `worktree9` ahead of `worktree10` by comparing trailing digits as numbers rather than as text. */
 const labelCollator = new Intl.Collator(undefined, { numeric : true, sensitivity : 'base' });
 
+/** Scratch branches a stack rebase fetches into; nothing else lives under this name and each run deletes its own. */
+const RESTACK_REF_PREFIX = 'prism-restack/';
+
 /**
  * Coordinates local Git checkouts used by PRism's server-side review workflow.
  */
@@ -329,6 +332,97 @@ export class GitService {
 		}
 
 		return this.fetchLocalPullRequestStatus(target, branch);
+	}
+
+	/**
+	 * Once the bottom PR of a stack is squash-merged, the PRs above it still carry its original commits, which the
+	 * squash replaced. Rebase each layer onto the new state of the layer below it — the first onto the merged base
+	 * branch — and force-push it, so every remaining PR shows only its own changes again.
+	 *
+	 * `git replay` does the rebasing without a working tree, so no checkout is disturbed. A layer that conflicts,
+	 * or that someone pushed to since the merge was planned, is left as it is, and so is everything above it.
+	 */
+	async restackPullRequests(rawRequest: RestackRequest): Promise<RestackResult[]> {
+		const request = requireRestackRequest(rawRequest);
+		const status  = await this.detectGitWorkspace();
+		const repo    = request.repo.toLowerCase();
+		const home    = status.checkouts.find(item => item.isMain && item.remoteRepos.includes(repo))
+			|| status.checkouts.find(item => item.remoteRepos.includes(repo))
+			|| status.checkouts[0];
+		if (!home) {
+			throw new BadRequestError(status.error || 'No Git checkout found to rebase the stack in');
+		}
+
+		const env     = await gitEnvWithGithubIdentity(home, this.authorization);
+		const url     = `https://github.com/${request.repo}.git`;
+		const scratch = (name: string) => `refs/heads/${RESTACK_REF_PREFIX}${name}`;
+		for (const ref of [ request.baseRef, ...request.layers.map(layer => layer.headRef) ]) {
+			await runGit(home.path, [ 'check-ref-format', '--branch', ref ], env);
+		}
+
+		// `git replay` only reports the new tip of a range that ends at a branch, so each layer is fetched into
+		// a scratch branch of its own; they are all deleted again below.
+		await runGit(home.path, [
+			'fetch', '--no-tags', '--force', url,
+			`refs/heads/${request.baseRef}:${scratch('base')}`,
+			`refs/pull/${request.mergedNumber}/head:${scratch('merged')}`,
+			...request.layers.map((layer, index) => `refs/heads/${layer.headRef}:${scratch(String(index))}`),
+		], env);
+
+		const results: RestackResult[] = [];
+		const newTips: string[]        = [];
+		try {
+			for (const [ index, layer ] of request.layers.entries()) {
+				const result: RestackResult = { number : layer.number, headRef : layer.headRef, status : 'skipped' };
+				results.push(result);
+				const parent = layer.parent >= 0 ? request.layers[layer.parent] : null;
+				if (parent && !newTips[layer.parent]) {
+					result.message = `#${parent.number} was not rebased`;
+					continue;
+				}
+
+				const fetched = await runGit(home.path, [ 'rev-parse', scratch(String(index)) ], env);
+				if (fetched !== layer.headSha) {
+					result.status  = 'changed';
+					result.message = `${layer.headRef} was pushed to after the merge started`;
+					continue;
+				}
+
+				const onto     = parent ? newTips[layer.parent] : await runGit(home.path, [ 'rev-parse', scratch('base') ], env);
+				const upstream = parent ? parent.headSha : request.mergedHeadSha;
+				let replayed: string;
+				try {
+					replayed = await runGit(home.path, [ 'replay', '--onto', onto, `${upstream}..${scratch(String(index))}` ], env);
+				}
+				catch (error: any) {
+					result.status  = 'conflict';
+					result.message = `${layer.headRef} conflicts with ${parent ? parent.headRef : request.baseRef}: ${error?.message || 'rebase failed'}`;
+					continue;
+				}
+				// A layer with no commits of its own has nothing to replay and simply moves to `onto`.
+				const tip = replayed.split('\n').map(line => line.trim().split(/\s+/)).find(parts => parts[0] === 'update')?.[2] || onto;
+
+				try {
+					await runGit(home.path, [ 'push', `--force-with-lease=refs/heads/${layer.headRef}:${layer.headSha}`, url, `${tip}:refs/heads/${layer.headRef}` ], env);
+				}
+				catch (error: any) {
+					result.status  = 'failed';
+					result.message = `Could not push ${layer.headRef}: ${error?.message || 'push failed'}`;
+					continue;
+				}
+				newTips[index] = tip;
+				result.status  = 'rebased';
+				result.newSha  = tip;
+				result.message = await followLocalBranch(status.checkouts, home, layer.headRef, layer.headSha, tip, env);
+			}
+		}
+		finally {
+			const refs = await tryRunGit(home.path, [ 'for-each-ref', '--format=%(refname)', `refs/heads/${RESTACK_REF_PREFIX}` ], env);
+			for (const ref of (refs || '').split('\n').filter(Boolean)) {
+				await tryRunGit(home.path, [ 'update-ref', '-d', ref ], env);
+			}
+		}
+		return results;
 	}
 
 	private async findCheckoutForTarget(rawTarget: CheckoutTarget): Promise<{ checkout: GitCheckout; target: Required<CheckoutTarget> }> {
@@ -743,6 +837,60 @@ function parseWorkingTreeCounts(raw: string): { stagedCount: number; unstagedCou
 	return { stagedCount, unstagedCount };
 }
 
+function requireRestackRequest(raw: RestackRequest): RestackRequest {
+	const repo          = typeof raw?.repo === 'string' ? raw.repo.trim() : '';
+	const baseRef       = typeof raw?.baseRef === 'string' ? raw.baseRef.trim() : '';
+	const mergedHeadSha = typeof raw?.mergedHeadSha === 'string' ? raw.mergedHeadSha.trim() : '';
+	const mergedNumber  = Number(raw?.mergedNumber);
+	if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
+		throw new BadRequestError('Unsupported GitHub repository name');
+	}
+	if (!baseRef || !/^[0-9a-f]{40}$/i.test(mergedHeadSha) || !Number.isInteger(mergedNumber) || mergedNumber <= 0) {
+		throw new BadRequestError('Missing details of the merged pull request');
+	}
+	const rawLayers = Array.isArray(raw?.layers) ? raw.layers : [];
+	const layers    = rawLayers.map((layer, index) => {
+		const parent = Number(layer?.parent);
+		const item   = {
+			number  : Number(layer?.number),
+			headRef : typeof layer?.headRef === 'string' ? layer.headRef.trim() : '',
+			headSha : typeof layer?.headSha === 'string' ? layer.headSha.trim() : '',
+			parent  : Number.isInteger(parent) ? parent : -1,
+		};
+		// Parents come first, so a layer's new base is always settled before the layer itself is rebased.
+		if (!Number.isInteger(item.number) || !item.headRef || !/^[0-9a-f]{40}$/i.test(item.headSha) || item.parent >= index || item.parent < -1) {
+			throw new BadRequestError('Invalid stack layer');
+		}
+		return item;
+	});
+	return { repo, baseRef, mergedNumber, mergedHeadSha, layers };
+}
+
+/**
+ * Keep the local copy of a rebased branch in step with GitHub: a clean worktree still at the old tip follows it to
+ * the new one, and so does the branch itself when nothing has it checked out. Returns a note when a worktree with
+ * changes or commits of its own had to be left behind.
+ */
+async function followLocalBranch(checkouts: GitCheckout[], home: GitCheckout, branch: string, oldSha: string, newSha: string, env?: NodeJS.ProcessEnv): Promise<string | undefined> {
+	await tryRunGit(home.path, [ 'update-ref', `refs/remotes/origin/${branch}`, newSha ], env);
+	const holders = checkouts.filter(checkout => checkout.branch === branch);
+	if (!holders.length) {
+		await tryRunGit(home.path, [ 'update-ref', `refs/heads/${branch}`, newSha, oldSha ], env);
+		return undefined;
+	}
+	const left: string[] = [];
+	for (const checkout of holders) {
+		if (checkout.dirty || checkout.headSha !== oldSha) {
+			left.push(checkout.label);
+			continue;
+		}
+		if ((await tryRunGit(checkout.path, [ 'reset', '--hard', newSha ], gitEnv(checkout))) === null) {
+			left.push(checkout.label);
+		}
+	}
+	return left.length ? `${left.join(', ')} still ${left.length === 1 ? 'has' : 'have'} the old ${branch}; reset ${left.length === 1 ? 'it' : 'them'} to origin/${branch}` : undefined;
+}
+
 function matchesCheckout(checkout: GitCheckout, target: Required<CheckoutTarget>): boolean {
 	const repo = target.headRepo.toLowerCase();
 	return checkout.headSha === target.headSha || (checkout.branch === target.headRef && (checkout.remoteRepos.includes(repo) || checkout.remoteRepos.length === 0));
@@ -781,6 +929,26 @@ export interface GitWorkspaceStatus {
 	mode: 'none' | 'single' | 'worktree-parent';
 	checkouts: GitCheckout[];
 	error?: string;
+}
+
+export interface RestackRequest {
+	/** The repository every layer lives in, as owner/name. */
+	repo: string;
+	/** Where the merged PR landed; the lowest remaining layers move onto it. */
+	baseRef: string;
+	mergedNumber: number;
+	/** The merged PR's head before the merge; the lowest layers drop everything up to it. */
+	mergedHeadSha: string;
+	/** Parents before children. `parent` is the index of the layer below, or -1 for one that sat on the merged PR. */
+	layers: { number: number; headRef: string; headSha: string; parent: number }[];
+}
+
+export interface RestackResult {
+	number: number;
+	headRef: string;
+	status: 'rebased' | 'conflict' | 'changed' | 'failed' | 'skipped';
+	newSha?: string;
+	message?: string;
 }
 
 export interface CheckoutTarget {

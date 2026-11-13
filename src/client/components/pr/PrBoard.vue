@@ -11,6 +11,8 @@
 						section="other"
 						:show-repo="showRepo"
 						:checkout-status="checkoutStatus"
+						:stacks="stacks"
+						:stack-locations="stackLocations"
 						@drop="handleDrop"
 						@open-pr="$emit('open-pr', $event)"
 					/>
@@ -23,6 +25,8 @@
 						section="alpha"
 						:show-repo="showRepo"
 						:checkout-status="checkoutStatus"
+						:stacks="stacks"
+						:stack-locations="stackLocations"
 						@drop="handleDrop"
 						@open-pr="$emit('open-pr', $event)"
 					/>
@@ -35,6 +39,8 @@
 						section="beta"
 						:show-repo="showRepo"
 						:checkout-status="checkoutStatus"
+						:stacks="stacks"
+						:stack-locations="stackLocations"
 						@drop="handleDrop"
 						@open-pr="$emit('open-pr', $event)"
 					/>
@@ -48,6 +54,8 @@
 					section="gamma"
 					:show-repo="showRepo"
 					:checkout-status="checkoutStatus"
+					:stacks="stacks"
+					:stack-locations="stackLocations"
 					@drop="handleDrop"
 					@open-pr="$emit('open-pr', $event)"
 				/>
@@ -61,6 +69,8 @@
 						section="merge"
 						:show-repo="showRepo"
 						:checkout-status="checkoutStatus"
+						:stacks="stacks"
+						:stack-locations="stackLocations"
 						@drop="handleDrop"
 						@open-pr="$emit('open-pr', $event)"
 					/>
@@ -73,6 +83,8 @@
 						section="merge"
 						:show-repo="showRepo"
 						:checkout-status="checkoutStatus"
+						:stacks="stacks"
+						:stack-locations="stackLocations"
 						@drop="handleDrop"
 						@open-pr="$emit('open-pr', $event)"
 					/>
@@ -88,6 +100,8 @@
 					section="drafts"
 					:show-repo="showRepo"
 					:checkout-status="checkoutStatus"
+					:stacks="stacks"
+					:stack-locations="stackLocations"
 					@drop="handleDrop"
 					@open-pr="$emit('open-pr', $event)"
 				/>
@@ -226,6 +240,8 @@
 import type { GitCheckout, GitWorkspaceStatus } from '@/lib/api/gitCheckoutClient';
 import { checkoutMatchesPullRequest, pullWorktreeBranch, resetWorktreeToNaturalBranch } from '@/lib/api/gitCheckoutClient';
 import GitHubClient                             from '@/lib/api/githubClient';
+import type { PrStack }                         from '@/lib/prStacks';
+import { findStacks }                           from '@/lib/prStacks';
 
 import { Component, Prop, Vue } from 'vue-facing-decorator';
 
@@ -402,6 +418,47 @@ export default class PrBoard extends Vue {
 			const checks = GitHubClient.getChecks(pr.id);
 			return checks && checks.failed === 0 && checks.pending === 0;
 		});
+	}
+
+	/**
+	 * Stacks are found across drafts and ready PRs alike, so a draft in the middle of a stack does not split it,
+	 * and it shows as a stand-in row pointing at the Draft board.
+	 */
+	get stacks(): Map<number, PrStack> {
+		let prs = this.allPrs.filter(pr => pr.state === 'open');
+		if (this.currentRepo) {
+			prs = prs.filter(pr => (pr.repository_url.match(/repos\/([^/]+\/[^/]+)/) || [])[1] === this.currentRepo);
+		}
+		return findStacks(prs);
+	}
+
+	/** The column each stacked PR is listed in, for the stand-in rows that point at it from other columns. */
+	get stackLocations(): Map<number, string> {
+		const locations = new Map<number, string>();
+		if (this.isDraftMode) {
+			return locations;
+		}
+		const columns: [string, any[]][] = [
+			[ 'Other PRs', this.categorized.other ],
+			[ 'Alpha Review', this.categorized.alpha ],
+			[ 'Beta Review', this.categorized.beta ],
+			[ 'Your Review', this.categorized.gamma ],
+			[ 'Waiting on Checks', this.waitingOnChecks ],
+			[ 'Ready to Merge', this.readyMerge ],
+		];
+		for (const [ title, prs ] of columns) {
+			for (const pr of prs) {
+				if (this.stacks.has(pr.id)) {
+					locations.set(pr.id, title);
+				}
+			}
+		}
+		for (const pr of this.allPrs) {
+			if (pr.draft && this.stacks.has(pr.id)) {
+				locations.set(pr.id, 'Drafts');
+			}
+		}
+		return locations;
 	}
 
 	get showRepo(): boolean {

@@ -77,6 +77,11 @@ export class GitApi extends DecoratedRouter {
 		res.json(await this.authorizedGitService(req.headers.authorization).mergeDefaultBranchIntoPullRequest(req.body?.pr || {}, req.body?.defaultBranch));
 	}
 
+	@Post('/restack')
+	async restack(req: Request, res: Response) {
+		res.json(await this.authorizedGitService(req.headers.authorization).restackPullRequests(req.body || {}));
+	}
+
 	private authorizedGitService(authorization?: unknown): GitService {
 		return new GitService(this.workspaceDir, authorization, this.checkoutHostDir);
 	}

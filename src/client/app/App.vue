@@ -423,6 +423,7 @@ export default class App extends Vue {
 	// ── Data loading ───────────────────────────────────────
 
 	async fetchPRs(repo?: string) {
+		const previous = this.allPRs;
 		if (repo) {
 			const repoPRs     = await GitHubClient.fetchRepoPRs(repo);
 			const existingIds = new Set(repoPRs.map((pr: any) => pr.id));
@@ -437,6 +438,7 @@ export default class App extends Vue {
 		else {
 			this.allPRs = await GitHubClient.fetchAllAccessiblePRs(this.accessibleRepos);
 		}
+		carryOverRefs(this.allPRs, previous);
 		const logins = [ ...new Set(this.allPRs.map(pr => pr.user.login)) ];
 		await GitHubClient.fetchUserFirstNames(logins);
 	}
@@ -770,6 +772,22 @@ export default class App extends Vue {
 		}
 	}
 
+}
+
+/**
+ * Search results carry no `head`/`base`, and card data only backfills them once its fetch lands. Until then a
+ * reload would drop every stack off the board and bring it back a moment later, so the refs the last list already
+ * had carry over. The branch names do not change under a PR; card data refreshes the commits.
+ */
+function carryOverRefs(prs: any[], previous: any[]) {
+	const byId = new Map(previous.map(pr => [ pr.id, pr ]));
+	for (const pr of prs) {
+		const old = byId.get(pr.id);
+		if (old) {
+			pr.head ??= old.head;
+			pr.base ??= old.base;
+		}
+	}
 }
 </script>
 
