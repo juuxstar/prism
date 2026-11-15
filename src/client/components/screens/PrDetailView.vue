@@ -86,6 +86,20 @@
 								<span class="u-flex u-items-center u-justify-center" aria-hidden="true" v-html="$icon('pin', 14)"></span>
 							</button>
 							<pinned-pr-bar align="right" @open-pr="openPinnedPr" />
+							<claude-notes-tray
+								:notes="claudeNotes"
+								:pr="pr"
+								:owner="owner"
+								:repo="repo"
+								:pr-number="prNumber"
+								:checkout-state="checkoutState"
+								:current-file-path="currentPrFilePath"
+								@add-note="onAddClaudeNote"
+								@edit-note="onEditClaudeNote"
+								@remove-note="onRemoveClaudeNote"
+								@clear-notes="onClearClaudeNotes"
+								@group-finished="refreshDetail"
+							/>
 							<template v-if="pendingComments.length">
 								<button
 									class="pr-review-discard-btn u-inline-flex u-items-center u-justify-center u-cursor-pointer"
@@ -157,11 +171,15 @@
 						:viewed-files="viewedFiles"
 						:pr-node-id="prNodeId"
 						:pending-comments="pendingComments"
+						:claude-notes="claudeNotes"
 						@update:file-index="onFileIndexChange"
 						@update:viewed="onViewedChange"
 						@add-pending="onAddPending"
 						@remove-pending="onRemovePending"
 						@edit-pending="onEditPending"
+						@add-claude-note="onAddClaudeNote"
+						@edit-claude-note="onEditClaudeNote"
+						@remove-claude-note="onRemoveClaudeNote"
 						@thread-focus-handled="onThreadFocusHandled"
 						@all-viewed="onAllFilesViewed"
 						:pair-error="filePairError"
@@ -196,6 +214,7 @@
 </template>
 
 <script lang="ts">
+import ClaudeNotesTray                from '@/components/pr/ClaudeNotesTray.vue';
 import HeaderRefreshButton            from '@/components/pr/HeaderRefreshButton.vue';
 import PinnedPrBar                    from '@/components/pr/PinnedPrBar.vue';
 import PrDetailLoadState              from '@/components/pr/PrDetailLoadState.vue';
@@ -212,6 +231,8 @@ import {
 import type { PendingComment, PRFile, PullRequestLocation }             from '@/lib/api/githubClient';
 import GitHubClient                             from '@/lib/api/githubClient';
 import { BackgroundActivity }                   from '@/lib/backgroundActivity';
+import type { ClaudeNoteDraft }                 from '@/lib/claudeNotes';
+import { loadClaudeNotes, saveClaudeNotes }     from '@/lib/claudeNotes';
 import { isWhitespaceOnlyFileChange }           from '@/lib/diff/patchDiff';
 import { detectRenamedFiles }                   from '@/lib/diff/renameDetection';
 import type { ForcedFilePair, ForcedPairScope } from '@/lib/forcedFilePairs';
@@ -231,6 +252,7 @@ type PrDetailTab = 'overview' | 'local-files' | 'pr-files';
 
 @Component({
 	components : {
+		ClaudeNotesTray,
 		HeaderRefreshButton,
 		PrDetailLoadState,
 		PrDetailTabBar,
@@ -271,13 +293,17 @@ export default class PrDetailView extends Vue {
 	currentUser: { login: string; avatar_url?: string } | null = null;
 	viewedFiles: Record<string, string>                        = {};
 	pendingComments: PendingComment[]                          = [];
-	prNodeId                                                   = '';
-	submittingReview                                           = false;
-	titleEditOpen                                              = false;
-	whitespaceViewedConfirmOpen                                = false;
-	whitespaceViewedConfirmError                               = '';
-	markingWhitespaceViewed                                    = false;
-	checkoutStatus: GitWorkspaceStatus | null                  = null;
+	/** Notes for Claude not sent yet; kept per pull request, not per head commit, since Claude's own commits move it. */
+	claudeNotes: ClaudeNoteDraft[]                             = [];
+	/** The file last shown on the PR Files tab, or -1 before it reports one. */
+	prFilesIndex                              = -1;
+	prNodeId                                  = '';
+	submittingReview                          = false;
+	titleEditOpen                             = false;
+	whitespaceViewedConfirmOpen               = false;
+	whitespaceViewedConfirmError              = '';
+	markingWhitespaceViewed                   = false;
+	checkoutStatus: GitWorkspaceStatus | null = null;
 	refreshing                                                 = false;
 	/** Re-reads the view starts on its own, which spin the Refresh button without claiming it. */
 	background                                                 = new BackgroundActivity();
@@ -329,6 +355,8 @@ export default class PrDetailView extends Vue {
 			savePendingReview(o, r, n, head, this.pendingComments);
 		}
 		this.pendingComments = [];
+		this.claudeNotes     = [];
+		this.prFilesIndex    = -1;
 		void this.loadAll();
 	}
 
@@ -610,6 +638,7 @@ export default class PrDetailView extends Vue {
 		document.title       = `#${this.routeBackedPrNumber} ${this.pr.title}`;
 		const headSha        = pr.head?.sha;
 		this.pendingComments = headSha ? loadPendingReview(this.owner, this.repo, this.prNumber, headSha) ?? [] : [];
+		this.claudeNotes     = loadClaudeNotes(this.owner, this.repo, this.prNumber);
 		if (pr.user?.login) {
 			await GitHubClient.fetchUserFirstNames([ pr.user.login ]);
 		}
@@ -1054,6 +1083,7 @@ export default class PrDetailView extends Vue {
 	}
 
 	onFileIndexChange(index: number) {
+		this.prFilesIndex = index;
 		if (this.embedded) {
 			this.embeddedFileIndex = index;
 			return;
@@ -1159,6 +1189,36 @@ export default class PrDetailView extends Vue {
 	discardAllPending() {
 		this.pendingComments = [];
 		this.persistPendingToStorage();
+	}
+
+	/** The file a "this file" note for Claude is about: the one open on the PR Files tab. */
+	get currentPrFilePath(): string | null {
+		if (this.activeTab !== 'pr-files') {
+			return null;
+		}
+		const index = this.prFilesIndex >= 0 ? this.prFilesIndex : this.initialFileIndex;
+		return this.files[index]?.filename ?? null;
+	}
+
+	onAddClaudeNote(note: ClaudeNoteDraft) {
+		this.setClaudeNotes([ ...this.claudeNotes, note ]);
+	}
+
+	onEditClaudeNote(updated: ClaudeNoteDraft) {
+		this.setClaudeNotes(this.claudeNotes.map(note => (note.id === updated.id ? updated : note)));
+	}
+
+	onRemoveClaudeNote(id: string) {
+		this.setClaudeNotes(this.claudeNotes.filter(note => note.id !== id));
+	}
+
+	onClearClaudeNotes() {
+		this.setClaudeNotes([]);
+	}
+
+	private setClaudeNotes(notes: ClaudeNoteDraft[]) {
+		this.claudeNotes = notes;
+		saveClaudeNotes(this.owner, this.repo, this.prNumber, notes);
 	}
 
 	private persistPendingToStorage() {

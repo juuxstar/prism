@@ -72,18 +72,60 @@
 			</div>
 		</div>
 
+		<!-- Note for Claude on this line or range -->
+		<div v-if="claudeNote" class="cp-pending-section">
+			<div class="cp-claude-label u-fs-10 u-fw-700 u-mb-1-5">Note for Claude &middot; {{ claudeNoteLocation }}</div>
+			<div class="cp-type-selector u-flex u-gap-1 u-mb-2">
+				<button v-for="t in commentTypes" :key="t.value" class="cp-type-pill" :class="{ active : editType === t.value }" @click="editType = t.value">{{ t.icon }} {{ t.label }}</button>
+			</div>
+			<textarea v-model="editBody" class="cp-textarea" rows="3" @keydown.meta.enter="updateClaudeNote" @keydown.ctrl.enter="updateClaudeNote"></textarea>
+			<div class="cp-actions u-flex u-justify-end u-gap-1-5 u-mt-1-5">
+				<button class="cp-btn cp-btn-danger" @click="$emit('remove-claude-note', claudeNote.id)">Delete</button>
+				<button class="cp-btn cp-btn-primary" :disabled="!editBody.trim()" @click="updateClaudeNote">Update</button>
+			</div>
+		</div>
+
 		<!-- New comment -->
-		<div v-if="!thread && !pendingComment" class="cp-new-section">
+		<div v-if="!thread && !pendingComment && !claudeNote" class="cp-new-section">
+			<div class="cp-destination u-flex u-items-center u-gap-2 u-mb-2">
+				<div class="cp-destination-toggle u-inline-flex" role="radiogroup" aria-label="Where this comment goes">
+					<button
+						type="button"
+						role="radio"
+						class="cp-destination-btn"
+						:class="{ active : destination === 'github' }"
+						:aria-checked="destination === 'github'"
+						@click="setDestination('github')"
+					>GitHub</button>
+					<button
+						type="button"
+						role="radio"
+						class="cp-destination-btn cp-destination-btn-claude"
+						:class="{ active : destination === 'claude' }"
+						:aria-checked="destination === 'claude'"
+						@click="setDestination('claude')"
+					>Claude</button>
+				</div>
+				<span class="cp-range-label u-fs-11 u-text-tertiary u-ml-auto" :title="rangeHint">{{ rangeLabel }}</span>
+			</div>
 			<div class="cp-type-selector u-flex u-gap-1 u-mb-2">
 				<button v-for="t in commentTypes" :key="t.value" class="cp-type-pill" :class="{ active : newType === t.value }" @click="newType = t.value">{{ t.icon }} {{ t.label }}</button>
 			</div>
-			<textarea ref="newTextarea" v-model="newBody" class="cp-textarea" placeholder="Write a comment..." rows="3" @keydown.meta.enter="addComment" @keydown.ctrl.enter="addComment"></textarea>
+			<textarea
+				ref="newTextarea"
+				v-model="newBody"
+				class="cp-textarea"
+				:placeholder="destination === 'claude' ? 'Tell Claude what to change...' : 'Write a comment...'"
+				rows="3"
+				@keydown.meta.enter="addComment"
+				@keydown.ctrl.enter="addComment"
+			></textarea>
 			<div class="cp-toolbar u-flex u-gap-1 u-my-1">
 				<button class="cp-toolbar-btn" @click="insertSuggestionTemplate(false)" title="Insert code suggestion">&lt;/&gt; Suggest</button>
 			</div>
 			<div class="cp-actions u-flex u-justify-end u-gap-1-5 u-mt-1-5">
 				<button class="cp-btn cp-btn-secondary" @click="$emit('close')">Cancel</button>
-				<button class="cp-btn cp-btn-primary" :disabled="!newBody.trim()" @click="addComment">Add comment</button>
+				<button class="cp-btn cp-btn-primary" :disabled="!newBody.trim()" @click="addComment">{{ destination === 'claude' ? 'Add note for Claude' : 'Add comment' }}</button>
 			</div>
 		</div>
 	</div>
@@ -93,6 +135,8 @@
 import type { CommentType, PendingComment, PullRequestLocation, ReviewComment } from '@/lib/api/githubClient';
 import GitHubClient             from '@/lib/api/githubClient';
 import { parseCommentType, parseSuggestionBlocks, stripCommentTypePrefix }      from '@/lib/api/githubClient';
+import type { ClaudeNoteDraft, CommentDestination }                             from '@/lib/claudeNotes';
+import { loadCommentDestination, noteLocationLabel, saveCommentDestination }    from '@/lib/claudeNotes';
 import { renderGithubMarkdown } from '@/lib/githubMarkdown';
 import { timeAgo }              from '@/lib/utils';
 
@@ -105,7 +149,9 @@ interface CommentThread {
 	comments: ReviewComment[];
 }
 
-@Component({ emits : [ 'close', 'add-pending', 'remove-pending', 'edit-pending', 'comments-updated' ] })
+@Component({
+	emits : [ 'close', 'add-pending', 'remove-pending', 'edit-pending', 'comments-updated', 'add-claude-note', 'edit-claude-note', 'remove-claude-note' ],
+})
 export default class CommentPopover extends Vue {
 
 	@Prop({ default : null }) readonly thread!: CommentThread | null;
@@ -119,17 +165,23 @@ export default class CommentPopover extends Vue {
 	@Prop({ required : true }) readonly repo!: string;
 	@Prop({ required : true }) readonly prNumber!: number;
 	@Prop({ required : true }) readonly commitId!: string;
+	/** First line of a shift-click range; the same as `line` for a single line. */
+	@Prop({ default : null }) readonly startLine!: number | null;
+	/** The selected lines' text, which a note for Claude carries so the lines can be found again if they move. */
+	@Prop({ default : '' }) readonly rangeCode!: string;
+	@Prop({ default : null }) readonly claudeNote!: ClaudeNoteDraft | null;
 
 	readonly timeAgo = timeAgo;
 
-	newBody                   = '';
-	newType: CommentType      = 'suggestion';
-	editBody                  = '';
-	editType: CommentType     = 'suggestion';
-	replyBody                 = '';
-	replySubmitting           = false;
-	resolveSubmitting         = false;
-	applyingId: string | null = null;
+	newBody                         = '';
+	newType: CommentType            = 'suggestion';
+	editBody                        = '';
+	editType: CommentType           = 'suggestion';
+	replyBody                       = '';
+	replySubmitting                 = false;
+	resolveSubmitting               = false;
+	applyingId: string | null       = null;
+	destination: CommentDestination = loadCommentDestination();
 
 	readonly commentTypes = [
 		{ value : 'suggestion' as CommentType, icon : '\u{1F4A1}', label : 'Suggestion' },
@@ -161,6 +213,38 @@ export default class CommentPopover extends Vue {
 			this.editBody = this.pendingComment.body;
 			this.editType = this.pendingComment.commentType;
 		}
+	}
+
+	@Watch('claudeNote', { immediate : true })
+	onClaudeNoteChanged() {
+		if (this.claudeNote && !this.pendingComment) {
+			this.editBody = this.claudeNote.body;
+			this.editType = this.claudeNote.type;
+		}
+	}
+
+	get rangeStart(): number {
+		return this.startLine != null && this.startLine < this.line ? this.startLine : this.line;
+	}
+
+	get rangeLabel(): string {
+		return this.rangeStart === this.line ? `Line ${this.line}` : `Lines ${this.rangeStart}\u2013${this.line}`;
+	}
+
+	get rangeHint(): string {
+		return this.destination === 'claude'
+			? 'Shift-click another line number to select a range'
+			: 'GitHub comments attach to the last line of a range';
+	}
+
+	get claudeNoteLocation(): string {
+		return this.claudeNote ? noteLocationLabel(this.claudeNote) : '';
+	}
+
+	setDestination(destination: CommentDestination) {
+		this.destination = destination;
+		saveCommentDestination(destination);
+		(this.$refs.newTextarea as HTMLTextAreaElement | undefined)?.focus();
 	}
 
 	mounted() {
@@ -207,6 +291,22 @@ export default class CommentPopover extends Vue {
 		if (!this.newBody.trim()) {
 			return;
 		}
+		if (this.destination === 'claude') {
+			const note: ClaudeNoteDraft = {
+				id        : crypto.randomUUID(),
+				scope     : 'lines',
+				type      : this.newType,
+				body      : this.newBody.trim(),
+				path      : this.path,
+				side      : this.side,
+				startLine : this.rangeStart,
+				line      : this.line,
+				code      : this.rangeCode || this.lineContent,
+			};
+			this.$emit('add-claude-note', note);
+			this.$emit('close');
+			return;
+		}
 		const pending: PendingComment = {
 			id          : crypto.randomUUID(),
 			path        : this.path,
@@ -226,6 +326,14 @@ export default class CommentPopover extends Vue {
 		}
 		const updated: PendingComment = { ...this.pendingComment, body : this.editBody.trim(), commentType : this.editType };
 		this.$emit('edit-pending', updated);
+		this.$emit('close');
+	}
+
+	updateClaudeNote() {
+		if (!this.editBody.trim() || !this.claudeNote) {
+			return;
+		}
+		this.$emit('edit-claude-note', { ...this.claudeNote, body : this.editBody.trim(), type : this.editType });
 		this.$emit('close');
 	}
 
@@ -286,7 +394,7 @@ export default class CommentPopover extends Vue {
 	}
 
 	insertSuggestionTemplate(isEdit: boolean) {
-		const template = `\`\`\`suggestion\n${this.lineContent}\n\`\`\``;
+		const template = `\`\`\`suggestion\n${this.rangeCode || this.lineContent}\n\`\`\``;
 		if (isEdit) {
 			this.editBody = this.editBody ? `${this.editBody}\n${template}` : template;
 		}
@@ -466,6 +574,46 @@ export default class CommentPopover extends Vue {
 
 .cp-pending-section {
 	border-top: 1px solid var(--border);
+}
+
+.cp-claude-label {
+	text-transform: uppercase;
+	letter-spacing: 0.5px;
+	color: var(--accent-claude);
+}
+
+.cp-destination-toggle {
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	overflow: hidden;
+}
+
+.cp-destination-btn {
+	padding: 3px 10px;
+	border: none;
+	background: transparent;
+	color: var(--text-tertiary);
+	font-size: 11px;
+	font-weight: 600;
+	font-family: inherit;
+	cursor: pointer;
+	transition: all var(--transition);
+
+	&:hover {
+		color: var(--text-secondary);
+	}
+	&.active {
+		color: var(--accent-blue);
+		background: var(--accent-blue-muted);
+	}
+	&.cp-destination-btn-claude.active {
+		color: var(--accent-claude);
+		background: var(--accent-claude-bg);
+	}
+	&:focus-visible {
+		outline: 2px solid var(--accent-blue);
+		outline-offset: -2px;
+	}
 }
 
 .cp-pending-label {

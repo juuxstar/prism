@@ -223,11 +223,17 @@
 			:repo="repo"
 			:pr-number="prNumber"
 			:commit-id="headRef"
+			:start-line="activeComment.startLine"
+			:range-code="activeComment.code"
+			:claude-note="activeClaudeNote"
 			@close="closeComment"
 			@add-pending="onPopoverAddPending"
 			@remove-pending="onPopoverRemovePending"
 			@edit-pending="onPopoverEditPending"
 			@comments-updated="onPopoverCommentsUpdated"
+			@add-claude-note="$emit('add-claude-note', $event)"
+			@edit-claude-note="$emit('edit-claude-note', $event)"
+			@remove-claude-note="onPopoverRemoveClaudeNote"
 		/>
 	</div>
 </template>
@@ -244,6 +250,7 @@ import type { PendingComment, PRFile, PullRequestLocation, ReviewComment }      
 import GitHubClient                           from '@/lib/api/githubClient';
 import { parseCommentType }                   from '@/lib/api/githubClient';
 import { buildConnectorPaths, buildScrollSegmentsFromState, maxVirtualScrollTop, resolveScroll } from '@/lib/api/usePrDiffVirtualScroll';
+import type { ClaudeNoteDraft }               from '@/lib/claudeNotes';
 import { buildSplitLinesForFile, parsePatch } from '@/lib/diff/diffLineBuilder';
 import type { FileSearchMatch }               from '@/lib/diff/fileSearch';
 import {
@@ -271,7 +278,7 @@ export type PrFileContentLoader = (file: PRFile) => Promise<PrFileContent>;
 
 @Component({
 	components : { DiffMinimap, PrDiffTable, PrFileSearchBar, PrFilesNavBar, PrHtmlPreview, PrMarkdownDiff, PrMediaViewer },
-	emits      : [ 'update:fileIndex', 'update:viewed', 'all-viewed', 'add-pending', 'remove-pending', 'edit-pending', 'thread-focus-handled', 'pair-files', 'unpair-files', 'dismiss-pair-error' ],
+	emits      : [ 'update:fileIndex', 'update:viewed', 'all-viewed', 'add-pending', 'remove-pending', 'edit-pending', 'thread-focus-handled', 'pair-files', 'unpair-files', 'dismiss-pair-error', 'add-claude-note', 'edit-claude-note', 'remove-claude-note' ],
 })
 export default class PrFilesTab extends Vue {
 
@@ -288,6 +295,8 @@ export default class PrFilesTab extends Vue {
 	/** Why the reader's last forced file pairing could not be built, if it could not. */
 	@Prop({ default : '' }) readonly pairError!: string;
 	@Prop({ default : () => [] }) readonly pendingComments!: PendingComment[];
+	/** Notes for Claude not yet sent; the line notes among them are marked in the gutter like pending comments. */
+	@Prop({ default : () => [] }) readonly claudeNotes!: ClaudeNoteDraft[];
 	@Prop({ default : true }) readonly reviewEnabled!: boolean;
 	@Prop({ default : true }) readonly viewedEnabled!: boolean;
 	@Prop({ default : 'No files changed' }) readonly emptyMessage!: string;
@@ -324,7 +333,10 @@ export default class PrFilesTab extends Vue {
 	/** Typing has outrun the last search — the counts on screen describe an older query. */
 	searchPending        = false;
 
-	activeComment: { path: string; line: number; side: 'LEFT' | 'RIGHT'; rect: DOMRect; lineContent: string } | null = null;
+	activeComment: ActiveComment | null = null;
+	/** The last line number clicked without Shift, which a shift-click extends into a range. */
+	private _rangeAnchor: { path: string; side: 'LEFT' | 'RIGHT'; line: number } | null = null;
+	private _selectedRows: HTMLElement[]                                               = [];
 
 	/**
 	 * Diffs already assembled for this tab, keyed by the commits they were read at. The key is what makes the
@@ -912,7 +924,7 @@ export default class PrFilesTab extends Vue {
 		const lc   = this.lineSnippetAt(side, lineNum);
 
 		const rect         = gutterCell?.getBoundingClientRect() ?? new DOMRect(120, window.innerHeight * 0.2, 0, 22);
-		this.activeComment = { path, line : lineNum, side, rect, lineContent : lc };
+		this.activeComment = { path, line : lineNum, side, rect, lineContent : lc, startLine : lineNum, code : lc };
 	}
 
 	private async applyThreadFocusRequest(req: ReviewThreadFocusRequest): Promise<void> {
@@ -1272,6 +1284,28 @@ export default class PrFilesTab extends Vue {
 		return { left, right };
 	}
 
+	/** Line notes for Claude on this file, keyed by the last line of their range, which is where their dot sits. */
+	get currentFileClaudeNotes(): { left: Map<number, ClaudeNoteDraft>; right: Map<number, ClaudeNoteDraft> } {
+		const left     = new Map<number, ClaudeNoteDraft>();
+		const right    = new Map<number, ClaudeNoteDraft>();
+		const filename = this.currentFile?.filename;
+		if (!filename) {
+			return { left, right };
+		}
+		const leftPath = this.commentPathForSide('LEFT');
+		for (const note of this.claudeNotes) {
+			if (note.scope !== 'lines' || note.line == null || note.path !== (note.side === 'LEFT' ? leftPath : filename)) {
+				continue;
+			}
+			(note.side === 'LEFT' ? left : right).set(note.line, note);
+		}
+		return { left, right };
+	}
+
+	hasClaudeNoteAt(lineNum: number | null, side: 'LEFT' | 'RIGHT'): boolean {
+		return lineNum != null && (side === 'LEFT' ? this.currentFileClaudeNotes.left : this.currentFileClaudeNotes.right).has(lineNum);
+	}
+
 	hasThreadAt(lineNum: number | null, side: 'LEFT' | 'RIGHT'): boolean {
 		if (lineNum == null) {
 			return false;
@@ -1289,7 +1323,7 @@ export default class PrFilesTab extends Vue {
 	}
 
 	hasAnyCommentAt(lineNum: number | null, side: 'LEFT' | 'RIGHT'): boolean {
-		return !this.reviewEnabled ? false : this.hasThreadAt(lineNum, side) || this.hasPendingAt(lineNum, side);
+		return !this.reviewEnabled ? false : this.hasThreadAt(lineNum, side) || this.hasPendingAt(lineNum, side) || this.hasClaudeNoteAt(lineNum, side);
 	}
 
 	/** Pending or GitHub thread not yet resolved — pulsate gutter dot */
@@ -1297,7 +1331,7 @@ export default class PrFilesTab extends Vue {
 		if (lineNum == null) {
 			return false;
 		}
-		if (this.hasPendingAt(lineNum, side)) {
+		if (this.hasPendingAt(lineNum, side) || this.hasClaudeNoteAt(lineNum, side)) {
 			return true;
 		}
 		const threadMap = side === 'LEFT' ? this.currentFileThreads.left : this.currentFileThreads.right;
@@ -1317,6 +1351,9 @@ export default class PrFilesTab extends Vue {
 		}
 		else if (hasPending) {
 			parts.push('dot-pending');
+		}
+		else if (!hasThread && this.hasClaudeNoteAt(lineNum, side)) {
+			parts.push('dot-claude');
 		}
 		else if (hasThread) {
 			const threadMap = side === 'LEFT' ? this.currentFileThreads.left : this.currentFileThreads.right;
@@ -1351,12 +1388,60 @@ export default class PrFilesTab extends Vue {
 		if (!td) {
 			return;
 		}
-		const rect         = td.getBoundingClientRect();
-		this.activeComment = { path : this.commentPathForSide(side), line : line.num, side, rect, lineContent : line.content };
+		const path   = this.commentPathForSide(side);
+		const anchor = this._rangeAnchor;
+		let start    = line.num;
+		let end      = line.num;
+		if (event.shiftKey && anchor && anchor.path === path && anchor.side === side) {
+			start = Math.min(anchor.line, line.num);
+			end   = Math.max(anchor.line, line.num);
+			// Shift-click also extends the browser's text selection, which is not what was meant.
+			window.getSelection()?.removeAllRanges();
+		}
+		else {
+			this._rangeAnchor = { path, side, line : line.num };
+		}
+		const code         = this.linesForSide(side).filter(l => l.num != null && l.num >= start && l.num <= end).map(l => l.content.trimEnd()).join('\n');
+		this.activeComment = {
+			path,
+			line        : end,
+			side,
+			rect        : td.getBoundingClientRect(),
+			lineContent : line.content,
+			startLine   : start,
+			code,
+		};
 	}
 
 	closeComment() {
 		this.activeComment = null;
+	}
+
+	/** Tints the rows a note would cover. The rows are not re-rendered for this, so it is painted on directly. */
+	@Watch('activeComment')
+	onActiveCommentChanged() {
+		for (const row of this._selectedRows) {
+			row.classList.remove('pr-diff-row-selected');
+		}
+		this._selectedRows = [];
+		const active       = this.activeComment;
+		if (!active || active.startLine === active.line) {
+			return;
+		}
+		this.$nextTick(() => {
+			const root = this.$el as HTMLElement | undefined;
+			if (!root?.querySelectorAll || this.activeComment !== active) {
+				return;
+			}
+			const rows = Array.from(root.querySelectorAll<HTMLElement>(`tr[data-diff-side="${active.side}"][data-diff-line]`)).filter(row => {
+				const num = Number(row.dataset.diffLine);
+				return num >= active.startLine && num <= active.line;
+			});
+			for (const row of rows) {
+				row.classList.add('pr-diff-row-selected');
+			}
+			this._selectedRows = rows;
+		});
 	}
 
 	get activeThread(): CommentThread | null {
@@ -1373,6 +1458,19 @@ export default class PrFilesTab extends Vue {
 		}
 		const map = this.activeComment.side === 'LEFT' ? this.currentFilePending.left : this.currentFilePending.right;
 		return map.get(this.activeComment.line) ?? null;
+	}
+
+	get activeClaudeNote(): ClaudeNoteDraft | null {
+		if (!this.activeComment) {
+			return null;
+		}
+		const map = this.activeComment.side === 'LEFT' ? this.currentFileClaudeNotes.left : this.currentFileClaudeNotes.right;
+		return map.get(this.activeComment.line) ?? null;
+	}
+
+	onPopoverRemoveClaudeNote(id: string) {
+		this.$emit('remove-claude-note', id);
+		this.closeComment();
 	}
 
 	onPopoverAddPending(comment: PendingComment) {
@@ -1640,6 +1738,17 @@ export default class PrFilesTab extends Vue {
 		this.closeComment();
 	}
 
+}
+interface ActiveComment {
+	path: string;
+	/** The last line of the selection; GitHub comments and the gutter dot sit here. */
+	line: number;
+	side: 'LEFT' | 'RIGHT';
+	rect: DOMRect;
+	lineContent: string;
+	startLine: number;
+	/** Every selected line's text, joined. */
+	code: string;
 }
 </script>
 

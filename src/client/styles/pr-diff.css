@@ -507,6 +507,16 @@ mark.wd-add {
 	border: 2px dashed var(--accent-orange);
 }
 
+.gutter-dot.dot-claude {
+	background: transparent;
+	border: 2px dashed var(--accent-claude);
+}
+
+/* Lines picked for a note, from a click on one line number to a shift-click on another. */
+.pr-diff-row.pr-diff-row-selected > td {
+	background-image: linear-gradient(var(--accent-claude-bg), var(--accent-claude-bg));
+}
+
 .gutter-dot.dot-both {
 	background: var(--accent-purple);
 	box-shadow: 4px -4px 0 0 var(--accent-orange);

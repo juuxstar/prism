@@ -25,6 +25,7 @@ kanban-style board, and reviews them in a side-by-side diff viewer backed by an 
 - **Local Checkout** — check a PR out into a worktree, then commit or push from the Overview tab
 - **PR Files and Local Files Tabs** — review the pushed diff, or whatever is currently on disk in the worktree
 - **Open in Cursor** — jump from the file you are reading to the same file in the local checkout
+- **Notes for Claude** — note lines (shift-click a second line number for a range), a file or the whole PR, then send them as one group to the Claude desktop app, which works them into one commit; each note's progress shows in the header's Claude panel
 
 ### Diff Viewer
 
@@ -109,6 +110,8 @@ npm stop
 Git checkout actions run inside the PRism server process. The Docker Compose files mount the host checkout workspace at `/checkout-workspace` by default, and PRism detects whether that mounted directory is a Git checkout itself or a parent containing worktree subdirectories. Override `PRISM_CHECKOUT_HOST_DIR` for the host path, or `PRISM_CHECKOUT_WORKSPACE_DIR` if the in-container mount point needs to change.
 
 The worktree view's Agent tab reads the transcripts Claude Code keeps in `~/.claude/projects`, which both Compose files mount read-only at `/claude-projects`. Claude Code names each project folder after the session's working directory, so a worktree's sessions are found from its host path. Override `PRISM_CLAUDE_PROJECTS_HOST_DIR` if Claude Code keeps its config elsewhere (`CLAUDE_CONFIG_DIR`).
+
+Notes for Claude go into the PR's worktree as `.prism/review/<id>.json`; the folder ignores itself, so it never shows as a change. The `pr-notes` skill in `~/.claude/skills/pr-notes` works through that file and records each note's outcome in it, which PRism polls. To hand a group to the worktree's latest Claude desktop session, PRism reads the app's session records from `~/Library/Application Support/Claude/claude-code-sessions`, mounted read-only at `/claude-desktop-sessions` (override with `PRISM_CLAUDE_DESKTOP_SESSIONS_HOST_DIR`). Without a session there it opens a new one in the worktree. That folder and the `claude://` links are the desktop app's own and undocumented, so an app update can break the hand-off.
 
 `npm install` on the host is still needed for the editor and for `npm start lint` and `npm start typecheck`, which read the source rather than run it.
 
