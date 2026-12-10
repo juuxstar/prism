@@ -63,14 +63,14 @@
 						<div class="pr-detail-header-tabs-aside u-flex u-items-center u-gap-2">
 							<header-refresh-button :refreshing="refreshing" :background="background.active" subject="pull request data" @refresh="refreshDetail" />
 							<button
-								v-if="showMarkWhitespaceViewedButton"
+								v-if="showMarkTrivialViewedButton"
 								type="button"
-								class="pr-whitespace-viewed-btn has-tooltip u-inline-flex u-items-center u-gap-1 u-cursor-pointer u-whitespace-nowrap u-relative"
-								:data-tooltip="whitespaceViewedBtnTooltip"
-								:disabled="markingWhitespaceViewed"
-								@click="openWhitespaceViewedConfirm"
+								class="pr-trivial-viewed-btn has-tooltip u-inline-flex u-items-center u-gap-1 u-cursor-pointer u-whitespace-nowrap u-relative"
+								:data-tooltip="trivialViewedBtnTooltip"
+								:disabled="markingTrivialViewed"
+								@click="openTrivialViewedConfirm"
 							>
-								Whitespace&rarr;viewed ({{ whitespaceOnlyUnviewedCount }})
+								Trivial&rarr;viewed ({{ trivialUnviewedFiles.length }})
 							</button>
 						</div>
 						<div class="pr-detail-header-right-end u-flex u-items-center u-gap-3">
@@ -173,13 +173,13 @@
 			</div>
 
 			<Teleport to="body">
-				<pr-whitespace-viewed-modal
-					:open="whitespaceViewedConfirmOpen"
-					:count="whitespaceOnlyUnviewedCount"
-					:error="whitespaceViewedConfirmError"
-					:marking="markingWhitespaceViewed"
-					@close="closeWhitespaceViewedConfirm"
-					@confirm="confirmMarkWhitespaceViewedFiles"
+				<pr-trivial-viewed-modal
+					:open="trivialViewedConfirmOpen"
+					:files="trivialUnviewedFiles.map(f => ({ filename : f.filename, reason : trivialFiles[f.filename] }))"
+					:error="trivialViewedConfirmError"
+					:marking="markingTrivialViewed"
+					@close="closeTrivialViewedConfirm"
+					@confirm="confirmMarkTrivialViewedFiles"
 				/>
 				<pr-title-edit-modal
 					:open="titleEditOpen"
@@ -201,7 +201,7 @@ import PinnedPrBar                    from '@/components/pr/PinnedPrBar.vue';
 import PrDetailLoadState              from '@/components/pr/PrDetailLoadState.vue';
 import PrDetailTabBar                 from '@/components/pr/PrDetailTabBar.vue';
 import PrTitleEditModal               from '@/components/pr/PrTitleEditModal.vue';
-import PrWhitespaceViewedModal        from '@/components/pr/PrWhitespaceViewedModal.vue';
+import PrTrivialViewedModal           from '@/components/pr/PrTrivialViewedModal.vue';
 import SettingsPopup                  from '@/components/pr/SettingsPopup.vue';
 import type PrOverviewTab             from '@/components/screens/PrOverviewTab.vue';
 import { clearToken, getStoredToken } from '@/lib/api/auth';
@@ -212,8 +212,9 @@ import {
 import type { PendingComment, PRFile, PullRequestLocation }             from '@/lib/api/githubClient';
 import GitHubClient                             from '@/lib/api/githubClient';
 import { BackgroundActivity }                   from '@/lib/backgroundActivity';
-import { isWhitespaceOnlyFileChange }           from '@/lib/diff/patchDiff';
 import { detectRenamedFiles }                   from '@/lib/diff/renameDetection';
+import type { TrivialReason }                   from '@/lib/diff/trivialChange';
+import { findTrivialFiles }                     from '@/lib/diff/trivialChange';
 import type { ForcedFilePair, ForcedPairScope } from '@/lib/forcedFilePairs';
 import { addForcedFilePair, loadForcedFilePairs, removeForcedFilePair } from '@/lib/forcedFilePairs';
 import { loadLocalViewedFiles, setLocalFileViewed }                     from '@/lib/localViewedFiles';
@@ -237,14 +238,14 @@ type PrDetailTab = 'overview' | 'local-files' | 'pr-files';
 		PinnedPrBar,
 		SettingsPopup,
 		PrTitleEditModal,
-		PrWhitespaceViewedModal,
+		PrTrivialViewedModal,
 	},
 	emits : [ 'update:fileIndex', 'close', 'logout', 'open-pr' ],
 })
 export default class PrDetailView extends Vue {
 
 	/** Line break matches prior `data-tooltip` &#10; for multi-line has-tooltip text. */
-	readonly whitespaceViewedBtnTooltip = 'Mark unviewed files whose patch changes only whitespace as viewed on GitHub (same as the PR Files tab checkbox).\nSkips files without a patch or with uneven diff blocks.';
+	readonly trivialViewedBtnTooltip = 'Mark unviewed files whose changes are only whitespace, formatting or import statements as viewed on GitHub.\nConservative: any other change to a file keeps it for review.';
 
 	@Prop({ required : true }) readonly owner!: string;
 	@Prop({ required : true }) readonly repo!: string;
@@ -274,9 +275,11 @@ export default class PrDetailView extends Vue {
 	prNodeId                                                   = '';
 	submittingReview                                           = false;
 	titleEditOpen                                              = false;
-	whitespaceViewedConfirmOpen                                = false;
-	whitespaceViewedConfirmError                               = '';
-	markingWhitespaceViewed                                    = false;
+	/** Files whose changes `findTrivialFiles` found skippable, by path, for the current file list. */
+	trivialFiles: Record<string, TrivialReason>                = {};
+	trivialViewedConfirmOpen                                   = false;
+	trivialViewedConfirmError                                  = '';
+	markingTrivialViewed                                       = false;
 	checkoutStatus: GitWorkspaceStatus | null                  = null;
 	refreshing                                                 = false;
 	/** Re-reads the view starts on its own, which spin the Refresh button without claiming it. */
@@ -295,6 +298,8 @@ export default class PrDetailView extends Vue {
 	_loadFilesPromise: Promise<void> | null       = null;
 	_loadLocalFilesPromise: Promise<void> | null  = null;
 	_loadViewedStatePromise: Promise<void> | null = null;
+	/** The file list the last trivial-change scan ran over, so a tab switch does not repeat it. */
+	_trivialScannedFiles: PRFile[] | null = null;
 	embeddedFileIndex = 0;
 	localFileIndex    = 0;
 
@@ -482,16 +487,12 @@ export default class PrDetailView extends Vue {
 		return Boolean(this.checkoutState);
 	}
 
-	get whitespaceOnlyUnviewedFiles(): PRFile[] {
-		return this.files.filter(f => isWhitespaceOnlyFileChange(f) && this.viewedFiles[f.filename] !== 'VIEWED');
+	get trivialUnviewedFiles(): PRFile[] {
+		return this.files.filter(f => this.trivialFiles[f.filename] && this.viewedFiles[f.filename] !== 'VIEWED');
 	}
 
-	get whitespaceOnlyUnviewedCount(): number {
-		return this.whitespaceOnlyUnviewedFiles.length;
-	}
-
-	get showMarkWhitespaceViewedButton(): boolean {
-		return Boolean(this.activeTab === 'pr-files' && this.files.length && this.prNodeId && this.whitespaceOnlyUnviewedCount > 0);
+	get showMarkTrivialViewedButton(): boolean {
+		return Boolean(this.activeTab === 'pr-files' && this.prNodeId && this.trivialUnviewedFiles.length);
 	}
 
 	get localFilesEmptyMessage(): string {
@@ -1168,20 +1169,49 @@ export default class PrDetailView extends Vue {
 		savePendingReview(this.owner, this.repo, this.prNumber, this.pr.head.sha, this.pendingComments);
 	}
 
-	openWhitespaceViewedConfirm() {
-		if (this.markingWhitespaceViewed || !this.whitespaceOnlyUnviewedCount) {
+	/**
+	 * Re-checks the file list for trivial changes whenever it or the tab changes. Only the PR Files tab shows
+	 * the button, and the check may read file contents, so it waits until that tab is open.
+	 */
+	@Watch('files')
+	@Watch('activeTab')
+	async scanTrivialFiles() {
+		if (this.activeTab !== 'pr-files' || this._trivialScannedFiles === this.files) {
 			return;
 		}
-		this.whitespaceViewedConfirmError = '';
-		this.whitespaceViewedConfirmOpen  = true;
+		const files               = this.files;
+		this._trivialScannedFiles = files;
+		this.trivialFiles         = {};
+		const found               = await findTrivialFiles(files, async file => {
+			const [ base, head ] = await Promise.all([
+				this.loadRenameCandidateContent(file.previous_filename || file.filename, 'base'),
+				this.loadRenameCandidateContent(file.filename, 'head'),
+			]);
+			if (base === null || head === null) {
+				throw new Error('content unavailable');
+			}
+			return { base, head };
+		});
+		// A newer file list started its own scan meanwhile; this result describes files no longer shown.
+		if (this._trivialScannedFiles === files) {
+			this.trivialFiles = found;
+		}
 	}
 
-	closeWhitespaceViewedConfirm() {
-		if (this.markingWhitespaceViewed) {
+	openTrivialViewedConfirm() {
+		if (this.markingTrivialViewed || !this.trivialUnviewedFiles.length) {
 			return;
 		}
-		this.whitespaceViewedConfirmOpen  = false;
-		this.whitespaceViewedConfirmError = '';
+		this.trivialViewedConfirmError = '';
+		this.trivialViewedConfirmOpen  = true;
+	}
+
+	closeTrivialViewedConfirm() {
+		if (this.markingTrivialViewed) {
+			return;
+		}
+		this.trivialViewedConfirmOpen  = false;
+		this.trivialViewedConfirmError = '';
 	}
 
 	openTitleEdit() {
@@ -1194,31 +1224,35 @@ export default class PrDetailView extends Vue {
 		this.titleEditOpen = false;
 	}
 
-	async confirmMarkWhitespaceViewedFiles() {
-		if (this.markingWhitespaceViewed || !this.prNodeId) {
+	async confirmMarkTrivialViewedFiles() {
+		if (this.markingTrivialViewed || !this.prNodeId) {
 			return;
 		}
-		const targets = this.whitespaceOnlyUnviewedFiles;
+		const targets = this.trivialUnviewedFiles;
 		if (!targets.length) {
-			this.whitespaceViewedConfirmOpen = false;
+			this.trivialViewedConfirmOpen = false;
 			return;
 		}
-		this.whitespaceViewedConfirmError = '';
-		this.markingWhitespaceViewed      = true;
+		this.trivialViewedConfirmError = '';
+		this.markingTrivialViewed      = true;
 		try {
 			for (const f of targets) {
-				await GitHubClient.markFileAsViewed(this.prNodeId, f.filename, this.prLocation);
+				// A pair PRism joined itself is two paths to GitHub, and only counts as viewed once both are.
+				const paths = f.synthesizedRename && f.previous_filename ? [ f.filename, f.previous_filename ] : [ f.filename ];
+				for (const path of paths) {
+					await GitHubClient.markFileAsViewed(this.prNodeId, path, this.prLocation);
+				}
 				this.viewedFiles = { ...this.viewedFiles, [f.filename] : 'VIEWED' };
 			}
 			await this.loadViewedState();
-			this.whitespaceViewedConfirmOpen = false;
+			this.trivialViewedConfirmOpen = false;
 		}
 		catch (e: any) {
-			console.error('Failed to mark whitespace-only files as viewed:', e);
-			this.whitespaceViewedConfirmError = e.message || 'Failed to mark files as viewed';
+			console.error('Failed to mark trivially changed files as viewed:', e);
+			this.trivialViewedConfirmError = e.message || 'Failed to mark files as viewed';
 		}
 		finally {
-			this.markingWhitespaceViewed = false;
+			this.markingTrivialViewed = false;
 		}
 	}
 
@@ -1341,7 +1375,7 @@ export default class PrDetailView extends Vue {
 	}
 }
 
-.pr-whitespace-viewed-btn {
+.pr-trivial-viewed-btn {
 	padding: 3px 10px;
 	border: 1px solid var(--border);
 	border-radius: var(--radius-sm);
@@ -1353,12 +1387,12 @@ export default class PrDetailView extends Vue {
 	transition: all var(--transition);
 }
 
-.pr-whitespace-viewed-btn:hover:not(:disabled) {
+.pr-trivial-viewed-btn:hover:not(:disabled) {
 	color: var(--text-primary);
 	border-color: var(--text-tertiary);
 }
 
-.pr-whitespace-viewed-btn:disabled {
+.pr-trivial-viewed-btn:disabled {
 	opacity: 0.6;
 	cursor: default;
 }
