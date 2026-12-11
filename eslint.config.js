@@ -188,4 +188,12 @@ export default [
 			"vue/html-indent": "off",
 		},
 	},
+
+	// node:test's describe and it hand back promises that its runner awaits itself
+	{
+		files: ["src/**/*.test.ts"],
+		rules: {
+			"@typescript-eslint/no-floating-promises": "off",
+		},
+	},
 ];

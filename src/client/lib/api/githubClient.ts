@@ -7,6 +7,8 @@ import {
 	repoKey, repoLabels, reviewComments, reviewDecision, viewedState
 } from '@/lib/store/prStore';
 
+import { dropSupersededRuns, isCancelledConclusion } from '../../../shared/checkRuns';
+
 // GraphQL field aliases let one request resolve many pull requests at once. 20 keeps a batch inside GitHub's
 // node-count budget while cutting the per-card request count by the same factor.
 const PER_PAGE                 = 100;
@@ -33,7 +35,7 @@ const STORE_FETCH_OPTIONS = { cache : 'no-store' as RequestCache, headers : { 'C
 const CHECK_ROLLUP_SELECTION = `
 	commits(last: 1) {
 		nodes { commit { statusCheckRollup { contexts(first: ${CHECK_CONTEXT_LIMIT}) {
-			nodes { ... on CheckRun { conclusion status startedAt completedAt } ... on StatusContext { state createdAt } }
+			nodes { ... on CheckRun { name conclusion status startedAt completedAt } ... on StatusContext { state createdAt } }
 		} } } }
 	}
 `;
@@ -1273,7 +1275,7 @@ class GitHubAPI {
 			return [];
 		}
 
-		const contexts = commits[0].commit.statusCheckRollup?.contexts?.nodes || [];
+		const contexts = dropSupersededRuns(commits[0].commit.statusCheckRollup?.contexts?.nodes || [], checkRunIdentity);
 		return contexts.map((ctx: any) => {
 			if (ctx.name !== undefined) {
 				const annotations: CheckAnnotation[] = (ctx.annotations?.nodes || []).map((a: any) => ({
@@ -1784,7 +1786,7 @@ function mergeabilityFromGraphql(mergeable: string | null | undefined): PRMergea
 }
 
 function checksSummaryFromPullRequest(node: any): ChecksSummary {
-	const contexts               = node?.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes || [];
+	const contexts               = dropSupersededRuns(node?.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes || [], checkRunIdentity);
 	const summary: ChecksSummary = { passed : 0, failed : 0, pending : 0, updatedAt : null };
 
 	for (const context of contexts) {
@@ -1817,6 +1819,16 @@ function checksSummaryFromPullRequest(node: any): ChecksSummary {
 	}
 
 	return summary;
+}
+
+/** How `dropSupersededRuns` tells a rollup context apart: only check runs carry a `name`, statuses carry a `state`. */
+function checkRunIdentity(context: any) {
+	const isCheckRun = typeof context?.name === 'string';
+	return {
+		name      : isCheckRun ? context.name : null,
+		cancelled : isCheckRun && isCancelledConclusion(context.conclusion),
+		startedAt : context?.startedAt,
+	};
 }
 
 /** Whether a freshly read rollup moved at all, so a caller can back its polling off while nothing changes. */

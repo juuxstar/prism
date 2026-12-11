@@ -12,4 +12,4 @@ Every command is `npm start <command>`, spelled after FrontLobby's where the two
 - `npm start prism [dev|prod]` starts PRism in Docker in the foreground (default `dev`); `npm start -- prism -d` starts it in the background. There is no `up`.
 - `npm stop` stops the container, whichever environment started it. `npm start logs [dev|prod]` follows its output. There is no `down`.
 - `npm start lint` must report 0 errors, and `npm start typecheck [client|server]` must exit 0; it checks both when given neither. `lint` only fixes with `-- lint --fix`.
-- PRism has no test suite and no `npm test`.
+- `npm start test` runs the unit tests, `src/**/*.test.ts`, with `node:test` under tsx. There is no `npm test`.

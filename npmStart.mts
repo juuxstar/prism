@@ -54,6 +54,7 @@ const argv  = await yargs
 		.option('f', { alias : 'fix', describe : 'apply the fixes ESLint can make itself', type : 'boolean', default : false }))
 	.command('typecheck [project]', 'typechecks the client and the server without emitting', builder => builder
 		.positional('project', { describe : 'check only this one; both when omitted', choices : [ 'client', 'server' ] as const }))
+	.command('test', 'runs the unit tests (src/**/*.test.ts) with node:test')
 	.help('h')
 	.alias('h', 'help')
 	.wrap(yargs.terminalWidth())
@@ -93,6 +94,8 @@ async function dispatch(): Promise<number> {
 			return run(bin('eslint'), [ ...(argv.fix ? [ '--fix' ] : []), '.' ]);
 		case 'typecheck':
 			return typecheck(argv.project as Project | undefined);
+		case 'test':
+			return run(bin('tsx'), [ '--test', 'src/**/*.test.ts' ]);
 		default:
 			// `.strict()` rejects anything undeclared, so reaching here means a declared command lost its case.
 			throw new Error(`"${command}" is a declared command with no handler — add a case for it in npmStart.mts`);

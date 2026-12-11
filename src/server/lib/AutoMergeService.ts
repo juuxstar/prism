@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'fs/promises';
 import { join } from 'path';
 
+import { dropSupersededRuns, isCancelledConclusion } from '../../shared/checkRuns.js';
 import type { RestackLayer, RestackResult } from './GitService.js';
 import { GitService }                       from './GitService.js';
 import { BadRequestError }                  from './httpErrors.js';
@@ -368,7 +369,7 @@ export class AutoMergeService {
 						headRefName headRefOid baseRefName
 						commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
 							__typename
-							... on CheckRun { name status conclusion }
+							... on CheckRun { name status conclusion startedAt }
 							... on StatusContext { context state }
 						} } } } } }
 					}
@@ -390,7 +391,7 @@ export class AutoMergeService {
 			headRefOid       : node.headRefOid,
 			baseRefName      : node.baseRefName,
 			defaultBranch    : data.repository.defaultBranchRef?.name || '',
-			checks           : contexts.map(toCheck),
+			checks           : currentChecks(contexts),
 		};
 	}
 
@@ -507,6 +508,15 @@ function entryKey(repo: string, number: number): string {
 	return `${repo.toLowerCase()}#${number}`;
 }
 
+/** The rollup's checks, less the cancelled runs a newer run of the same check replaced. */
+export function currentChecks(contexts: any[]): CheckState[] {
+	return dropSupersededRuns(contexts, node => ({
+		name      : node?.__typename === 'CheckRun' ? node.name || 'check' : null,
+		cancelled : node?.__typename === 'CheckRun' && isCancelledConclusion(node.conclusion),
+		startedAt : node?.startedAt,
+	})).map(toCheck);
+}
+
 function toCheck(node: any): CheckState {
 	if (node?.__typename === 'StatusContext') {
 		const state = String(node.state || '');
@@ -522,7 +532,7 @@ function toCheck(node: any): CheckState {
 	return { name : node.name || 'check', outcome : passed ? 'passed' : 'failed' };
 }
 
-function summarizeChecks(checks: CheckState[]): { total: number; passed: number; pending: number; failed: string[] } {
+export function summarizeChecks(checks: CheckState[]): { total: number; passed: number; pending: number; failed: string[] } {
 	return {
 		total   : checks.length,
 		passed  : checks.filter(check => check.outcome === 'passed').length,
@@ -581,7 +591,7 @@ interface PullRequestState {
 	checks: CheckState[];
 }
 
-interface CheckState {
+export interface CheckState {
 	name: string;
 	outcome: 'passed' | 'pending' | 'failed';
 }
