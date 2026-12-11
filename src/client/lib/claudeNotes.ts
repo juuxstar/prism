@@ -64,23 +64,65 @@ export async function fetchClaudeNoteGroups(worktreePath: string, prNumber: numb
 	return postJson('/api/claude-notes/groups', { worktreePath, prNumber });
 }
 
-/** What is pasted into the Claude session, or prefilled into a new one: the skill, pointed at the group's file. */
+/** What goes on the clipboard to paste into a Claude session in the worktree: the skill, pointed at the group's file. */
 export function claudeNotesPrompt(file: string): string {
 	return `${SKILL_COMMAND} ${file}`;
 }
 
-/** Opens an existing desktop session. The app takes no prompt with it, so the prompt goes on the clipboard. */
-export function desktopSessionLink(sessionId: string): string {
-	return `claude://claude.ai/epitaxy/${encodeURIComponent(sessionId)}`;
-}
-
-/** A new Code session in the worktree with the prompt typed in, waiting for Enter. */
-export function newDesktopSessionLink(folder: string, prompt: string): string {
-	return `claude://code/new?${new URLSearchParams({ q : prompt, folder })}`;
+/**
+ * Copies text that may still be on its way, such as a prompt that needs the server's answer first. Call it within the
+ * click itself: the write starts there, while the browser still counts it as the reader's own action, and fills in
+ * when the text arrives. A plain write after an `await` is refused once that moment has passed. False if it failed.
+ */
+export async function copyToClipboard(text: string | Promise<string>): Promise<boolean> {
+	try {
+		if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+			const blob = Promise.resolve(text).then(value => new Blob([ value ], { type : 'text/plain' }));
+			await navigator.clipboard.write([ new ClipboardItem({ 'text/plain' : blob }) ]);
+			return true;
+		}
+	}
+	catch {
+		// Some browsers take no promise in a ClipboardItem; try the plain write.
+	}
+	try {
+		await navigator.clipboard.writeText(await text);
+		return true;
+	}
+	catch {
+		return false;
+	}
 }
 
 export function isOpenGroup(group: ClaudeNoteGroup): boolean {
 	return group.status === 'queued' || group.status === 'working';
+}
+
+/** A group's state in a few words, with progress while Claude is working. */
+export function groupStatusLabel(group: ClaudeNoteGroup): string {
+	switch (group.status) {
+		case 'queued':
+			return 'Waiting for Claude';
+		case 'working':
+			return `Working ${finishedNoteCount(group)}/${group.notes.length}`;
+		case 'failed':
+			return 'Failed';
+		default:
+			return 'Done';
+	}
+}
+
+export function noteTypeLabel(type: CommentType): string {
+	return NOTE_TYPE_LABELS[type] ?? type;
+}
+
+export function noteStatusLabel(status: ClaudeNoteStatus): string {
+	return NOTE_STATUS_LABELS[status] ?? status;
+}
+
+/** Notes Claude has given an outcome, whatever it was. */
+export function finishedNoteCount(group: ClaudeNoteGroup): number {
+	return group.notes.filter(note => note.status !== 'queued' && note.status !== 'working').length;
 }
 
 /** Where a note points, in a few characters: `PR`, a file name, or `file.ts:12–18`. */
@@ -95,6 +137,21 @@ export function noteLocationLabel(note: Pick<ClaudeNoteDraft, 'scope' | 'path' |
 	const range = note.startLine != null && note.startLine !== note.line ? `${note.startLine}–${note.line}` : String(note.line);
 	return `${name}:${range}${note.side === 'LEFT' ? ' (base)' : ''}`;
 }
+
+const NOTE_TYPE_LABELS: Record<CommentType, string> = {
+	'suggestion'      : 'Suggestion',
+	'change-required' : 'Change',
+	'question'        : 'Question',
+};
+
+const NOTE_STATUS_LABELS: Record<ClaudeNoteStatus, string> = {
+	queued   : 'Queued',
+	working  : 'Working',
+	applied  : 'Applied',
+	declined : 'Declined',
+	answered : 'Answered',
+	failed   : 'Failed',
+};
 
 function storageKey(owner: string, repo: string, number: number): string {
 	return `${STORAGE_PREFIX}${owner}:${repo}:${number}`;
@@ -163,6 +220,4 @@ export interface ClaudeNoteGroup {
 export interface SentNoteGroup {
 	group: ClaudeNoteGroup;
 	file: string;
-	hostPath: string;
-	session: { id: string; title: string } | null;
 }

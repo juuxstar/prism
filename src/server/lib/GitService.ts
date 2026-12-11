@@ -395,8 +395,18 @@ export class GitService {
 					replayed = await runGit(home.path, [ 'replay', '--onto', onto, `${upstream}..${scratch(String(index))}` ], env);
 				}
 				catch (error: any) {
+					// `git replay` exits on a conflict without saying where, so find the commit and files it stopped at.
+					const ontoRef  = parent ? parent.headRef : request.baseRef;
+					const conflict = await describeReplayConflict(home.path, onto, upstream, layer.headSha, env);
+					const stale    = (await tryRunGit(home.path, [ 'merge-base', '--is-ancestor', upstream, layer.headSha ], env)) === null;
 					result.status  = 'conflict';
-					result.message = `${layer.headRef} conflicts with ${parent ? parent.headRef : request.baseRef}: ${error?.message || 'rebase failed'}`;
+					result.message = [
+						conflict
+							? `${layer.headRef} conflicts with ${ontoRef} at ${conflict}.`
+							: `${layer.headRef} conflicts with ${ontoRef}: ${error?.message || 'rebase failed'}.`,
+						stale ? `It was never updated with the last push to ${parent ? parent.headRef : `#${request.mergedNumber}`}, which it has to be rebased past.` : '',
+						`Rebase it by hand with: git fetch origin && git rebase --onto origin/${ontoRef} ${upstream.slice(0, 12)} ${layer.headRef}`,
+					].filter(Boolean).join(' ');
 					continue;
 				}
 				// A layer with no commits of its own has nothing to replay and simply moves to `onto`.
@@ -891,6 +901,45 @@ async function followLocalBranch(checkouts: GitCheckout[], home: GitCheckout, br
 	return left.length ? `${left.join(', ')} still ${left.length === 1 ? 'has' : 'have'} the old ${branch}; reset ${left.length === 1 ? 'it' : 'them'} to origin/${branch}` : undefined;
 }
 
+/**
+ * Replay `upstream..tip` onto `onto` one commit at a time, without touching any ref, and describe the first commit
+ * that does not apply cleanly: its short SHA, subject and conflicting files. Returns undefined when none conflicts.
+ */
+async function describeReplayConflict(cwd: string, onto: string, upstream: string, tip: string, env?: NodeJS.ProcessEnv): Promise<string | undefined> {
+	const commitEnv = {
+		...(env || process.env),
+		GIT_AUTHOR_NAME     : env?.GIT_AUTHOR_NAME || 'PRism',
+		GIT_AUTHOR_EMAIL    : env?.GIT_AUTHOR_EMAIL || 'prism@localhost',
+		GIT_COMMITTER_NAME  : env?.GIT_COMMITTER_NAME || 'PRism',
+		GIT_COMMITTER_EMAIL : env?.GIT_COMMITTER_EMAIL || 'prism@localhost',
+	};
+	const commits = (await tryRunGit(cwd, [ 'rev-list', '--reverse', '--parents', `${upstream}..${tip}` ], env) || '').split('\n').filter(Boolean);
+	let base      = onto;
+	for (const line of commits) {
+		const [ commit, ...parents ] = line.split(' ');
+		const subject                = await tryRunGit(cwd, [ 'log', '-1', '--format=%s', commit ], env);
+		const label                  = `${commit.slice(0, 8)} “${subject}”`;
+		if (parents.length !== 1) {
+			return `${label}, a merge commit, which cannot be replayed`;
+		}
+		let tree: string;
+		try {
+			tree = await runGit(cwd, [ 'merge-tree', '--write-tree', '--name-only', '--no-messages', `--merge-base=${parents[0]}`, base, commit ], env);
+		}
+		catch (error: any) {
+			// A conflicted merge-tree exits 1 and lists the tree, then each conflicting file, on stdout.
+			const files = gitOutputToString(error?.cause?.stdout).trim().split('\n').slice(1).filter(Boolean);
+			return files.length ? `${label} in ${files.join(', ')}` : label;
+		}
+		const next = await tryRunGit(cwd, [ 'commit-tree', tree, '-p', base, '-m', subject || 'replay' ], commitEnv);
+		if (!next) {
+			return undefined;
+		}
+		base = next;
+	}
+	return undefined;
+}
+
 function matchesCheckout(checkout: GitCheckout, target: Required<CheckoutTarget>): boolean {
 	const repo = target.headRepo.toLowerCase();
 	return checkout.headSha === target.headSha || (checkout.branch === target.headRef && (checkout.remoteRepos.includes(repo) || checkout.remoteRepos.length === 0));
@@ -940,7 +989,14 @@ export interface RestackRequest {
 	/** The merged PR's head before the merge; the lowest layers drop everything up to it. */
 	mergedHeadSha: string;
 	/** Parents before children. `parent` is the index of the layer below, or -1 for one that sat on the merged PR. */
-	layers: { number: number; headRef: string; headSha: string; parent: number }[];
+	layers: RestackLayer[];
+}
+
+export interface RestackLayer {
+	number: number;
+	headRef: string;
+	headSha: string;
+	parent: number;
 }
 
 export interface RestackResult {

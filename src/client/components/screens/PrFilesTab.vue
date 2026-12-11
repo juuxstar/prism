@@ -317,8 +317,11 @@ export default class PrFilesTab extends Vue {
 	viewportHeight                     = 0;
 	lineHeight                         = 16.8;
 	virtualScrollTop                   = 0;
-	/** Sticky across files, so a reviewer reading a set of docs stays in whichever view they chose. */
-	renderPreview                      = false;
+	/**
+	 * The view chosen for each kind of file that renders, sticky across files so a reviewer reading a set of docs stays
+	 * in whichever view they chose. Markdown starts rendered; HTML starts as source, since its page can be most of it.
+	 */
+	renderChoice                       = { markdown : true, html : false };
 
 	searchOpen           = false;
 	/** Kept when the bar closes, so re-opening offers the last query the way a browser's find does. */
@@ -494,6 +497,18 @@ export default class PrFilesTab extends Vue {
 	/** The rendered view needs whole files, not just the patch, so the toggle waits for the contents. */
 	get canRenderPreview(): boolean {
 		return (this.isMarkdownFile || this.isHtmlFile) && this.hasFullContent;
+	}
+
+	get renderPreview(): boolean {
+		return this.isMarkdownFile ? this.renderChoice.markdown : this.isHtmlFile && this.renderChoice.html;
+	}
+	set renderPreview(rendered: boolean) {
+		if (this.isMarkdownFile) {
+			this.renderChoice.markdown = rendered;
+		}
+		else if (this.isHtmlFile) {
+			this.renderChoice.html = rendered;
+		}
 	}
 
 	get showRenderedPreview(): boolean {
@@ -935,7 +950,9 @@ export default class PrFilesTab extends Vue {
 		if (this.currentIndex !== idx) {
 			this.currentIndex = idx;
 		}
-		const idle = await this.waitContentIdle();
+		// A line exists only in the source view; the rendered one has no rows to land on.
+		this.renderPreview = false;
+		const idle         = await this.waitContentIdle();
 		if (!idle) {
 			return;
 		}

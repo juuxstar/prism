@@ -23,14 +23,29 @@
 								<template v-else>&#10003; Approve</template>
 							</button>
 							<span
-								v-if="showMergeAction"
+								v-if="showMergeAction && autoMergeActive"
+								class="pr-detail-control-wrap has-tooltip u-inline-flex u-items-center u-relative"
+								:data-tooltip="autoMergeEntry?.state === 'merging' ? 'GitHub is merging it now' : 'Stop PRism from merging it on its own'"
+							>
+								<button
+									type="button"
+									class="pr-overview-action-btn pr-overview-action-automerge u-inline-flex u-items-center u-gap-1 u-py-1-5 u-px-3 u-fs-13 u-fw-600 u-cursor-pointer u-whitespace-nowrap"
+									:disabled="cancellingAutoMerge || autoMergeEntry?.state === 'merging'"
+									@click="cancelAutoMerge"
+								>
+									<span v-if="cancellingAutoMerge" class="async-loader"></span>
+									<template v-else>Cancel auto-merge</template>
+								</button>
+							</span>
+							<span
+								v-else-if="showMergeAction"
 								class="pr-detail-control-wrap has-tooltip u-inline-flex u-items-center u-relative"
 								:data-tooltip="mergeTooltip"
 							>
 								<button
 									type="button"
 									class="pr-overview-action-btn pr-overview-action-merge u-inline-flex u-items-center u-gap-1 u-py-1-5 u-px-3 u-fs-13 u-fw-600 u-cursor-pointer u-whitespace-nowrap"
-									:disabled="mergingPr || loadingMergeStack || Boolean(prBelow)"
+									:disabled="mergingPr || loadingMergeStack"
 									@click="openMergeConfirm"
 								>
 									<span v-if="mergingPr || loadingMergeStack" class="async-loader"></span>
@@ -63,6 +78,9 @@
 								<template v-else>Close</template>
 							</button>
 						</div>
+						<p v-if="showMergeAction && autoMergeActive" class="pr-detail-automerge-status u-m-0 u-fs-12 u-text-secondary">
+							<span class="u-fw-600 u-text-primary">Auto-merge on.</span> {{ autoMergeEntry?.message }}
+						</p>
 						<div v-if="showGitActions" class="pr-detail-action-row u-flex u-flex-wrap u-items-center u-gap-2">
 							<span class="pr-detail-action-label u-fs-11 u-text-secondary u-uppercase u-tracking-wide u-flex-shrink-0">Git Actions</span>
 							<span v-if="showCheckoutAction" class="pr-overview-checkout-control u-inline-flex u-items-center u-gap-2 u-flex-wrap">
@@ -264,6 +282,17 @@
 			</section>
 
 			<section class="pr-detail-col-section pr-detail-col-comments pr-detail-overview-stack u-flex u-flex-col u-min-w-0">
+				<claude-notes-card
+					:owner="owner"
+					:repo="repo"
+					:pr-number="prNumber"
+					:pr="pr"
+					:checkout-state="checkoutState"
+					:drafts="claudeNotes"
+					@open-note="$emit('open-review-in-files', $event)"
+					@open-local-files="$emit('open-local-files')"
+					@notes-sent="$emit('claude-notes-sent')"
+				/>
 				<div class="pr-detail-comments card pr-detail-overview-gutter u-flex u-flex-col u-flex-1 u-min-h-0 u-overflow-hidden u-m-0">
 					<h2 class="u-flex-shrink-0">Comments ({{ commentsUnresolvedTotalLabel }})</h2>
 					<div v-if="commentsLoading" class="pr-detail-comments-loading u-flex u-items-center u-gap-2 u-fs-13 u-text-secondary u-flex-shrink-0">
@@ -420,7 +449,21 @@
 
 			<section class="pr-detail-col-section pr-detail-col-checks">
 				<div class="pr-detail-checks card pr-detail-overview-gutter u-flex u-flex-col">
-					<h2 class="u-flex-shrink-0">Checks ({{ checksSummaryText }})</h2>
+					<h2 class="pr-detail-checks-header u-flex-shrink-0 u-flex u-items-center u-justify-between u-gap-2">
+						<span>Checks ({{ checksSummaryText }})</span>
+						<button
+							v-if="retryableChecks.length || retryingChecks"
+							type="button"
+							class="pr-detail-checks-retry u-inline-flex u-items-center u-gap-1 u-py-1-5 u-px-3 u-fs-13 u-fw-600 u-cursor-pointer u-whitespace-nowrap"
+							:disabled="retryingChecks"
+							:title="retryChecksError || 'Re-run only the failed jobs'"
+							@click="retryFailedChecks"
+						>
+							<span v-if="retryingChecks" class="async-loader"></span>
+							Retry Tests
+						</button>
+					</h2>
+					<p v-if="retryChecksError" class="pr-overview-checkout-error u-m-0 u-mb-2 u-fs-13 u-flex-shrink-0">{{ retryChecksError }}</p>
 					<div v-if="checksLoading" class="pr-detail-checks-loading u-flex u-items-center u-gap-2 u-fs-13 u-text-secondary u-flex-shrink-0">
 						<span class="async-loader"></span> Loading checks...
 					</div>
@@ -491,8 +534,13 @@
 				:unmet-requirements="mergeConfirmUnmetRequirements"
 				:reset-worktree-labels="worktreesToResetOnMerge.map(checkout => checkout.label)"
 				:merging="mergingPr"
+				:offer-auto-merge="offerAutoMerge"
+				:arming="armingAutoMerge"
+				:blocked-by="prBelow?.number"
+				:auto-merge-blocker="autoMergeBlocker"
 				@close="closeMergeConfirm"
 				@confirm="confirmMergePr"
+				@auto-merge="confirmAutoMerge"
 			/>
 			<pr-close-confirm-modal
 				:open="closeConfirmOpen"
@@ -574,6 +622,7 @@
 </template>
 
 <script lang="ts">
+import ClaudeNotesCard                  from '@/components/pr/ClaudeNotesCard.vue';
 import PrCloseConfirmModal              from '@/components/pr/PrCloseConfirmModal.vue';
 import PrDefaultBranchMergeConfirmModal from '@/components/pr/PrDefaultBranchMergeConfirmModal.vue';
 import PrErrorModal                     from '@/components/pr/PrErrorModal.vue';
@@ -589,6 +638,8 @@ import type {
 	TestFailure
 } from '@/lib/api/githubClient';
 import GitHubClient, { isPullRequestConflicted, stripCommentTypePrefix } from '@/lib/api/githubClient';
+import { armAutoMerge, type AutoMergeEntry, autoMergeEntryFor, isAutoMergeActive, previewAutoMerge, removeAutoMerge } from '@/lib/autoMerge';
+import type { ClaudeNoteDraft } from '@/lib/claudeNotes';
 import type { CommentThread }   from '@/lib/diff/prDiffTypes';
 import { renderGithubMarkdown } from '@/lib/githubMarkdown';
 import { iconSvg }              from '@/lib/icons';
@@ -637,8 +688,8 @@ interface TestFailureState {
  * and calls `refresh()` when the pull request itself is re-read.
  */
 @Component({
-	components : { PrCloseConfirmModal, PrDefaultBranchMergeConfirmModal, PrErrorModal, PrMergeConfirmModal, PrModalDialog },
-	emits      : [ 'open-review-in-files', 'worktree-changed', 'pr-changed', 'merged', 'background-refresh' ],
+	components : { ClaudeNotesCard, PrCloseConfirmModal, PrDefaultBranchMergeConfirmModal, PrErrorModal, PrMergeConfirmModal, PrModalDialog },
+	emits      : [ 'open-review-in-files', 'open-local-files', 'claude-notes-sent', 'worktree-changed', 'pr-changed', 'merged', 'background-refresh' ],
 })
 export default class PrOverviewTab extends Vue {
 
@@ -647,11 +698,15 @@ export default class PrOverviewTab extends Vue {
 	@Prop({ required : true }) readonly prNumber!: number;
 	/** Shared with the header's checkout badge, so the view owns it; `worktree-changed` reports what this tab's git actions did to it. */
 	@Prop({ default : null }) readonly checkoutStatus!: GitWorkspaceStatus | null;
+	/** Notes for Claude written for this PR and not sent yet, shown on the Claude card. */
+	@Prop({ default : () => [] }) readonly claudeNotes!: ClaudeNoteDraft[];
 
 	readonly timeAgo = timeAgo;
 
-	checksLoading   = true;
-	commentsLoading = false;
+	checksLoading    = true;
+	retryingChecks   = false;
+	retryChecksError = '';
+	commentsLoading  = false;
 
 	labelDropdownOpen = false;
 	labelSearch       = '';
@@ -690,6 +745,9 @@ export default class PrOverviewTab extends Vue {
 	prStack: PullRequestStackInfo | null = null;
 	/** The open PR this one is stacked on, native stack or hand-made: it has to merge first. */
 	prBelow: { number: number; title: string } | null = null;
+	armingAutoMerge                 = false;
+	autoMergeBlocker: string | null = null;
+	cancellingAutoMerge             = false;
 	/** The open PRs stacked on this one, read when the merge dialog opens: they are rebased once it merges. */
 	upstackLayers: StackLayer[] = [];
 	loadingMergeStack           = false;
@@ -855,6 +913,19 @@ export default class PrOverviewTab extends Vue {
 		return ms && ms !== 'clean' ? false : this.checks.every(check => this.isCheckPassed(check));
 	}
 
+	get autoMergeEntry(): AutoMergeEntry | null {
+		return autoMergeEntryFor(this.owner, this.repo, this.prNumber);
+	}
+
+	get autoMergeActive(): boolean {
+		return isAutoMergeActive(this.autoMergeEntry);
+	}
+
+	/** Merge when ready is offered whenever merging now would not go through on its own. */
+	get offerAutoMerge(): boolean {
+		return Boolean(this.prBelow) || !this.mergeRequirementsMet;
+	}
+
 	/** Where the merge lands: the PR's own base, which for the bottom of a stack is the stack's base. */
 	get mergeTargetRef(): string {
 		return this.pr?.base?.ref || '';
@@ -862,7 +933,7 @@ export default class PrOverviewTab extends Vue {
 
 	get mergeTooltip(): string {
 		if (this.prBelow) {
-			return `Stacked on #${this.prBelow.number}, which has to merge first: a stack merges from the bottom up.`;
+			return `Stacked on #${this.prBelow.number}, which has to merge first: a stack merges from the bottom up. Set this one to merge on its own once it can.`;
 		}
 		return "Squash all commits into one and merge into the base branch (same as GitHub's squash merge).";
 	}
@@ -1316,6 +1387,31 @@ export default class PrOverviewTab extends Vue {
 		return null;
 	}
 
+	/** Failed checks that ran in GitHub Actions, the only kind GitHub can re-run. */
+	get retryableChecks(): CheckRunDetail[] {
+		return this.checks.filter(check => this.isActionTestFailure(check));
+	}
+
+	async retryFailedChecks(): Promise<void> {
+		this.retryingChecks   = true;
+		this.retryChecksError = '';
+		try {
+			await GitHubClient.rerunFailedJobs(this.owner, this.repo, this.retryableChecks);
+			// The restarted jobs change the checks, so the whole tab refreshes, spinning the view's Refresh button.
+			// GitHub queues the re-run a moment after answering, so the poll keeps going until the jobs show as restarted.
+			const refresh = this.refresh(true);
+			this.$emit('background-refresh', refresh);
+			await refresh;
+			this.startChecksPolling();
+		}
+		catch (err: any) {
+			this.retryChecksError = `Could not re-run failed jobs: ${err?.message || err}`;
+		}
+		finally {
+			this.retryingChecks = false;
+		}
+	}
+
 	get hasPendingChecks(): boolean {
 		return this.checks.some(check => !this.isCheckPassed(check) && !this.isCheckFailed(check));
 	}
@@ -1621,6 +1717,18 @@ export default class PrOverviewTab extends Vue {
 		this.upstackLayers = head?.ref && ownRepo ? await GitHubClient.fetchStackLayersAbove(this.owner, this.repo, head.ref) : [];
 	}
 
+	/**
+	 * A stacked PR that lacks commits of the layer below has to be rebased past them once this one merges, and
+	 * that stops if both touch the same lines. Find those commits so the merge dialog can warn before it starts.
+	 */
+	async loadUpstackMissingCommits(): Promise<void> {
+		const targetRef = this.mergeTargetRef;
+		const missing   = await Promise.all(this.upstackLayers.map(layer => layer.baseRef && targetRef
+			? GitHubClient.fetchCommitsMissingFromStackLayer(this.owner, this.repo, targetRef, layer.baseRef, layer.headSha)
+			: null));
+		this.upstackLayers = this.upstackLayers.map((layer, index) => ({ ...layer, missing : missing[index] || undefined }));
+	}
+
 	async loadReviewDecision(force = false): Promise<void> {
 		await GitHubClient.fetchPullRequestReviewDecision(this.owner, this.repo, this.prNumber, force).catch(() => null);
 	}
@@ -1748,6 +1856,7 @@ export default class PrOverviewTab extends Vue {
 		this.loadingMergeStack = true;
 		try {
 			await Promise.all([ this.loadStack(), this.loadUpstack() ]);
+			await Promise.all([ this.loadUpstackMissingCommits(), this.loadAutoMergeBlocker() ]);
 		}
 		catch (error: any) {
 			this.mergePrError = `Could not read the PRs stacked on this one: ${error?.message || 'unknown error'}`;
@@ -1755,9 +1864,6 @@ export default class PrOverviewTab extends Vue {
 		}
 		finally {
 			this.loadingMergeStack = false;
-		}
-		if (this.prBelow) {
-			return;
 		}
 		this.mergePrError                  = '';
 		this.mergeConfirmUnmetRequirements = !this.mergeRequirementsMet;
@@ -1770,6 +1876,53 @@ export default class PrOverviewTab extends Vue {
 		}
 		this.mergeConfirmOpen              = false;
 		this.mergeConfirmUnmetRequirements = false;
+	}
+
+	/** The server's own reading of what auto-merge would wait for, so the dialog says it before it is armed. */
+	async loadAutoMergeBlocker(): Promise<void> {
+		this.autoMergeBlocker = await previewAutoMerge(this.owner, this.repo, this.prNumber).catch(() => null);
+	}
+
+	/** Hand the merge to the PRism server, which merges, restacks and retargets once the PR can merge. */
+	async confirmAutoMerge(): Promise<void> {
+		if (this.armingAutoMerge) {
+			return;
+		}
+		this.armingAutoMerge = true;
+		try {
+			await armAutoMerge(this.owner, this.repo, this.prNumber);
+		}
+		catch (error: any) {
+			this.mergePrError = `Could not turn on auto-merge: ${error?.message || 'unknown error'}`;
+		}
+		finally {
+			this.armingAutoMerge  = false;
+			this.mergeConfirmOpen = false;
+		}
+	}
+
+	async cancelAutoMerge(): Promise<void> {
+		if (this.cancellingAutoMerge) {
+			return;
+		}
+		this.cancellingAutoMerge = true;
+		try {
+			await removeAutoMerge(`${this.owner}/${this.repo}`, this.prNumber);
+		}
+		catch (error: any) {
+			this.mergePrError = `Could not turn off auto-merge: ${error?.message || 'unknown error'}`;
+		}
+		finally {
+			this.cancellingAutoMerge = false;
+		}
+	}
+
+	/** The server merged it while this page was open: re-read it as a merge from here would. */
+	@Watch('autoMergeEntry.state')
+	onAutoMergeState(state: string | undefined, before: string | undefined) {
+		if (state === 'merged' && before && before !== 'merged') {
+			void this.refreshAfterMerge();
+		}
 	}
 
 	async confirmMergePr(bypassRules: boolean): Promise<void> {
@@ -2294,6 +2447,12 @@ function delay(ms: number): Promise<void> {
 	color: var(--btn-primary-fg) !important;
 }
 
+.pr-overview-action-automerge:not(:disabled) {
+	border: 1px solid var(--accent-purple) !important;
+	background: transparent !important;
+	color: var(--accent-purple) !important;
+}
+
 .pr-overview-action-close:not(:disabled) {
 	border: none !important;
 	background: var(--accent-red) !important;
@@ -2494,6 +2653,28 @@ function delay(ms: number): Promise<void> {
 		margin-bottom: 12px;
 		text-transform: uppercase;
 		letter-spacing: 0.5px;
+	}
+}
+
+/* Styled like the Actions buttons; the header's uppercase and letter-spacing stay on the title. */
+.pr-detail-checks-retry {
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+	background: var(--bg-primary);
+	color: var(--text-secondary);
+	font-family: inherit;
+	text-transform: none;
+	letter-spacing: normal;
+	transition: all var(--transition);
+
+	&:hover:not(:disabled) {
+		filter: brightness(1.1);
+	}
+
+	&:disabled {
+		color: var(--text-tertiary);
+		opacity: 0.72;
+		cursor: default;
 	}
 }
 

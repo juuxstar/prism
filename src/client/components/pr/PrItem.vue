@@ -77,6 +77,7 @@
 						<span v-for="n in botComments!.low" :key="'bl' + n" v-html="botIcon('low')"></span>
 					</span>
 					<span v-if="hasConflicts" class="conflict-badge u-fs-11 u-fw-600 u-whitespace-nowrap" title="Has conflicts">Conflicts</span>
+					<span v-if="autoMerge" class="auto-merge-badge u-fs-11 u-fw-600 u-whitespace-nowrap" :title="autoMerge.message">Auto-merge</span>
 				</div>
 				<div v-else class="pr-status-row u-flex u-items-center u-gap-2-5 u-fs-13 u-text-tertiary u-mt-1">
 					<span class="async-loader"></span>
@@ -112,10 +113,11 @@
 </template>
 
 <script lang="ts">
-import type { GitWorkspaceStatus, PullRequestCheckoutState } from '@/lib/api/gitCheckoutClient';
+import type { GitWorkspaceStatus, PullRequestCheckoutState }         from '@/lib/api/gitCheckoutClient';
 import { checkoutStateForPr }       from '@/lib/api/gitCheckoutClient';
-import type { BotCounts, ChecksSummary, PRStats }            from '@/lib/api/githubClient';
-import GitHubClient, { isPullRequestConflicted }             from '@/lib/api/githubClient';
+import type { BotCounts, ChecksSummary, PRStats }                    from '@/lib/api/githubClient';
+import GitHubClient, { isPullRequestConflicted }                     from '@/lib/api/githubClient';
+import { type AutoMergeEntry, autoMergeEntryFor, isAutoMergeActive } from '@/lib/autoMerge';
 import { isPwaDisplayMode }         from '@/lib/displayMode';
 import { iconSvg }                  from '@/lib/icons';
 import { isPinned, togglePinnedPr } from '@/lib/pinnedPrs';
@@ -208,6 +210,13 @@ export default class PrItem extends Vue {
 		return 0;
 	}
 
+	/** Set to merge on its own: the server merges it once every check passes. */
+	get autoMerge(): AutoMergeEntry | null {
+		const [ owner, name ] = this.repo.split('/');
+		const entry           = owner && name ? autoMergeEntryFor(owner, name, this.pr.number) : null;
+		return isAutoMergeActive(entry) ? entry : null;
+	}
+
 	get hasConflicts(): boolean {
 		const mergeability = GitHubClient.getPRMergeability(this.pr.id);
 		return isPullRequestConflicted(mergeability);
@@ -243,7 +252,7 @@ export default class PrItem extends Vue {
 	}
 
 	get hasAsyncData(): boolean {
-		return this.checks !== null || this.botTotal > 0 || this.hasConflicts;
+		return this.checks !== null || this.botTotal > 0 || this.hasConflicts || Boolean(this.autoMerge);
 	}
 
 	get checkoutState(): PullRequestCheckoutState | null {
@@ -561,6 +570,13 @@ export default class PrItem extends Vue {
 }
 .size-dot-5 {
 	background: var(--size-heatmap-5);
+}
+
+.auto-merge-badge {
+	color: var(--accent-purple);
+	background: var(--accent-purple-bg);
+	padding: 1px var(--u-1-5);
+	border-radius: var(--radius-sm);
 }
 
 .conflict-badge {

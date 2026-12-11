@@ -68,7 +68,9 @@ const EXT_MAP: Record<string, string> = {
 	'.jsx'        : 'javascript',
 	'.mjs'        : 'javascript',
 	'.cjs'        : 'javascript',
-	'.vue'        : 'xml',
+	// Not a registered grammar: highlightLines splits a Vue file into its blocks and highlights each
+	// in the language its tag names.
+	'.vue'        : 'vue',
 	'.svelte'     : 'xml',
 	'.html'       : 'xml',
 	'.htm'        : 'xml',
@@ -125,6 +127,24 @@ const DOCKERFILE_RE = /^(docker|container)file(\..+)?$/i;
 
 const MAX_LINES = 10000;
 
+// A Vue file's top-level blocks open and close at column 0, which tells them apart from a nested
+// `<template v-if>` and from `<style>` written inside the template.
+const VUE_OPEN_RE  = /^<(template|script|style)(\s[^>]*)?>\s*$/;
+const VUE_CLOSE_RE = /^<\/(template|script|style)>\s*$/;
+const VUE_LANG_RE  = /\blang\s*=\s*["']?([\w-]+)/i;
+
+const VUE_STYLE_LANGS: Record<string, string> = {
+	''        : 'css',
+	'css'     : 'css',
+	'scss'    : 'scss',
+	// Highlight.js has no grammar for the indented syntax; the SCSS one reads its selectors,
+	// properties and variables the same way.
+	'sass'    : 'scss',
+	'less'    : 'less',
+	// PostCSS is usually written with nesting, which only the SCSS grammar follows.
+	'postcss' : 'scss',
+};
+
 export function getLanguage(filename: string): string | undefined {
 	const base = filename.split('/').pop() || '';
 	if (FILENAME_MAP[base]) {
@@ -155,12 +175,83 @@ export function highlightLines(code: string, filename: string): string[] | null 
 	}
 
 	try {
+		if (lang === 'vue') {
+			return highlightVueLines(code);
+		}
 		const result = hljs.highlight(code, { language : lang });
 		return splitHighlightedLines(result.value);
 	}
 	catch {
 		return null;
 	}
+}
+
+/**
+ * Highlights a Vue single-file component block by block.
+ *
+ * The xml grammar alone reads every `<style>` as plain CSS whatever its `lang`, every `<script>` as
+ * JavaScript, and only switches language on seeing the opening tag. A diff hunk often starts inside
+ * a block, past its opening tag, and then the whole hunk renders as unhighlighted text. Here each
+ * top-level `<template>`, `<script>` and `<style>` is highlighted in the language its `lang` names,
+ * and lines that come before any opening tag take the language of the block whose closing tag ends
+ * them.
+ */
+function highlightVueLines(code: string): string[] {
+	const lines              = code.split('\n');
+	const html: string[]     = [];
+	let block: string | null = null;
+	let start                = 0;
+
+	for (let i = 0; i < lines.length; i++) {
+		const open  = VUE_OPEN_RE.exec(lines[i]);
+		const close = open ? null : VUE_CLOSE_RE.exec(lines[i]);
+		if (!open && !close) {
+			continue;
+		}
+
+		const segmentLanguage = block ?? (close ? vueBlockLanguage(close[1] as VueBlock, null) : 'xml');
+		html.push(...highlightSegment(lines.slice(start, i), segmentLanguage));
+		html.push(...highlightSegment([ lines[i] ], 'xml'));
+
+		block = open ? vueBlockLanguage(open[1] as VueBlock, open[2] ?? '') : null;
+		start = i + 1;
+	}
+	html.push(...highlightSegment(lines.slice(start), block ?? 'xml'));
+
+	return html;
+}
+
+function highlightSegment(lines: string[], language: string): string[] {
+	if (!lines.length) {
+		return [];
+	}
+	// A `lang` with no grammar here, such as pug or stylus, renders as plain text.
+	if (!hljs.getLanguage(language)) {
+		return lines.map(escapeHtml);
+	}
+	const result = hljs.highlight(lines.join('\n'), { language });
+	return splitHighlightedLines(result.value);
+}
+
+/**
+ * The grammar for a Vue block, from the `lang` attribute on its opening tag. `attrs` is null when the
+ * opening tag is outside the code being highlighted, as in a diff hunk that starts mid-block; the
+ * superset grammar is used then, since it reads the plain language just as well.
+ */
+function vueBlockLanguage(block: VueBlock, attrs: string | null): string {
+	const lang = attrs === null ? null : (VUE_LANG_RE.exec(attrs)?.[1].toLowerCase() ?? '');
+	switch (block) {
+		case 'style':
+			return lang === null ? 'scss' : (VUE_STYLE_LANGS[lang] ?? 'css');
+		case 'script':
+			return lang === null || lang === 'ts' || lang === 'tsx' ? 'typescript' : 'javascript';
+		case 'template':
+			return !lang || lang === 'html' ? 'xml' : lang;
+	}
+}
+
+function escapeHtml(text: string): string {
+	return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 /**
@@ -262,3 +353,5 @@ function withSubstitutionRegexes(factory: LanguageFn): LanguageFn {
 		}
 	};
 }
+
+type VueBlock = 'template' | 'script' | 'style';

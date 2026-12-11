@@ -5,8 +5,8 @@
 			"name": "prism-dev",
 			"runtimeExecutable": "npm",
 			"runtimeArgs": ["start", "prism", "dev"],
-			"port": 8888,
-			"url": "https://prism.dev.localhost:8888"
+			"port": 443,
+			"url": "https://prism.localhost"
 		}
 	]
 }

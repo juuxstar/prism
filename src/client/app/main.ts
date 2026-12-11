@@ -15,6 +15,7 @@ migrateHljsThemeStorage();
 
 import AppearanceSelect   from '../components/pr/AppearanceSelect.vue';
 import AppHeader          from '../components/pr/AppHeader.vue';
+import AutoMergeNotice    from '../components/pr/AutoMergeNotice.vue';
 import CommentPopover     from '../components/pr/CommentPopover.vue';
 import CreatePrSection    from '../components/pr/CreatePrSection.vue';
 import DeviceScreen       from '../components/pr/DeviceScreen.vue';
@@ -36,6 +37,7 @@ app.config.globalProperties.$icon = iconSvg;
 
 app.component('app-header', AppHeader);
 app.component('auth-screen', AuthScreen);
+app.component('auto-merge-notice', AutoMergeNotice);
 app.component('create-pr-section', CreatePrSection);
 app.component('device-screen', DeviceScreen);
 app.component('error-screen', ErrorScreen);

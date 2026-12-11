@@ -6,15 +6,16 @@ import { fileURLToPath }         from 'url';
 
 import { AgentApi }                        from './api/AgentApi.js';
 import { AuthApi }                         from './api/AuthApi.js';
+import { AutoMergeApi }                    from './api/AutoMergeApi.js';
 import { ClaudeNotesApi }                  from './api/ClaudeNotesApi.js';
 import { GitApi }                          from './api/GitApi.js';
+import { AutoMergeService }                from './lib/AutoMergeService.js';
 import { apiErrorHandler, wrapAsyncRoute } from './lib/httpErrors.js';
 
-const moduleDir                   = dirname(fileURLToPath(import.meta.url));
-const CHECKOUT_WORKSPACE_DIR      = process.env.PRISM_CHECKOUT_WORKSPACE_DIR || '/checkout-workspace';
-const CHECKOUT_HOST_DIR           = process.env.PRISM_CHECKOUT_HOST_DIR || undefined;
-const CLAUDE_PROJECTS_DIR         = process.env.PRISM_CLAUDE_PROJECTS_DIR || '/claude-projects';
-const CLAUDE_DESKTOP_SESSIONS_DIR = process.env.PRISM_CLAUDE_DESKTOP_SESSIONS_DIR || undefined;
+const moduleDir              = dirname(fileURLToPath(import.meta.url));
+const CHECKOUT_WORKSPACE_DIR = process.env.PRISM_CHECKOUT_WORKSPACE_DIR || '/checkout-workspace';
+const CHECKOUT_HOST_DIR      = process.env.PRISM_CHECKOUT_HOST_DIR || undefined;
+const CLAUDE_PROJECTS_DIR    = process.env.PRISM_CLAUDE_PROJECTS_DIR || '/claude-projects';
 
 const app = express();
 app.use('/api/auth', new AuthApi().getRouter({ wrapHandler : wrapAsyncRoute }));
@@ -25,8 +26,11 @@ app.use(
 );
 app.use(
 	'/api/claude-notes',
-	new ClaudeNotesApi(CHECKOUT_WORKSPACE_DIR, CHECKOUT_HOST_DIR, CLAUDE_DESKTOP_SESSIONS_DIR).getRouter({ wrapHandler : wrapAsyncRoute })
+	new ClaudeNotesApi(CHECKOUT_WORKSPACE_DIR, CHECKOUT_HOST_DIR).getRouter({ wrapHandler : wrapAsyncRoute })
 );
+const autoMerge = new AutoMergeService(CHECKOUT_WORKSPACE_DIR, CHECKOUT_HOST_DIR);
+autoMerge.start();
+app.use('/api/auto-merge', new AutoMergeApi(autoMerge).getRouter({ wrapHandler : wrapAsyncRoute }));
 app.use(
 	'/api/github',
 	express.json(),

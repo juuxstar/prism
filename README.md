@@ -25,7 +25,7 @@ kanban-style board, and reviews them in a side-by-side diff viewer backed by an 
 - **Local Checkout** — check a PR out into a worktree, then commit or push from the Overview tab
 - **PR Files and Local Files Tabs** — review the pushed diff, or whatever is currently on disk in the worktree
 - **Open in Cursor** — jump from the file you are reading to the same file in the local checkout
-- **Notes for Claude** — note lines (shift-click a second line number for a range), a file or the whole PR, then send them as one group to the Claude desktop app, which works them into one commit; each note's progress shows in the header's Claude panel
+- **Notes for Claude** — note lines (shift-click a second line number for a range), a file or the whole PR, then copy one `/pr-notes` line to paste into Claude, which works the whole group into one commit; the notes, sent or not, and each one's progress show on the Overview and in the header's Claude panel
 
 ### Diff Viewer
 
@@ -55,7 +55,7 @@ kanban-style board, and reviews them in a side-by-side diff viewer backed by an 
 3. Click **"New GitHub App"**
 4. Fill in the basic app details:
     - **GitHub App name**: `PRism`
-    - **Homepage URL**: `https://prism.localhost:8888`
+    - **Homepage URL**: `https://prism.localhost`
     - **Callback URL**: use the same URL as the homepage if GitHub asks for one; it is not used by the device flow
 5. Disable **Webhook** unless you plan to add webhook handling separately
 6. Set repository permissions for the dashboard features you want:
@@ -90,7 +90,7 @@ npm install
 npm start prism
 ```
 
-That starts the development stack from `docker-compose.dev.yml`: Vite with hot reload and the Express server in one container, served at `https://prism.localhost:8888`.
+That starts the development stack from `docker-compose.dev.yml`: Vite with hot reload and the Express server in one container, served at `https://prism.localhost`.
 Express proxies `/api` itself and forwards everything else to Vite inside the container, so client changes appear without rebuilding the image.
 
 To run the production image instead (built from the `Dockerfile`):
@@ -111,13 +111,13 @@ Git checkout actions run inside the PRism server process. The Docker Compose fil
 
 The worktree view's Agent tab reads the transcripts Claude Code keeps in `~/.claude/projects`, which both Compose files mount read-only at `/claude-projects`. Claude Code names each project folder after the session's working directory, so a worktree's sessions are found from its host path. Override `PRISM_CLAUDE_PROJECTS_HOST_DIR` if Claude Code keeps its config elsewhere (`CLAUDE_CONFIG_DIR`).
 
-Notes for Claude go into the PR's worktree as `.prism/review/<id>.json`; the folder ignores itself, so it never shows as a change. The `pr-notes` skill in `~/.claude/skills/pr-notes` works through that file and records each note's outcome in it, which PRism polls. To hand a group to the worktree's latest Claude desktop session, PRism reads the app's session records from `~/Library/Application Support/Claude/claude-code-sessions`, mounted read-only at `/claude-desktop-sessions` (override with `PRISM_CLAUDE_DESKTOP_SESSIONS_HOST_DIR`). Without a session there it opens a new one in the worktree. That folder and the `claude://` links are the desktop app's own and undocumented, so an app update can break the hand-off.
+Notes for Claude go into the PR's worktree as `.prism/review/<id>.json`; the folder ignores itself, so it never shows as a change. The `pr-notes` skill in `~/.claude/skills/pr-notes` works through that file and records each note's outcome in it, which PRism polls. Sending a group saves that file and copies `/pr-notes <file>` to the clipboard; paste it into any Claude session in the worktree.
 
 `npm install` on the host is still needed for the editor and for `npm start lint` and `npm start typecheck`, which read the source rather than run it.
 
 ## Docker Production Deployment
 
-The project includes a multi-stage Dockerfile and a `docker-compose.yml` that attaches PRism to the external `web-proxy` Docker network. PRism serves plain HTTP inside the Docker network on port `3002`; the shared proxy terminates HTTPS and serves the app at `https://prism.localhost:8888`.
+The project includes a multi-stage Dockerfile and a `docker-compose.yml` that attaches PRism to the external `web-proxy` Docker network. PRism serves plain HTTP inside the Docker network on port `3002`; the shared proxy terminates HTTPS and serves the app at `https://prism.localhost`.
 
 ### Local Compose Startup
 
@@ -134,7 +134,7 @@ Start PRism through the proxy:
 GITHUB_CLIENT_ID=YOUR_GITHUB_CLIENT_ID npm start prism prod
 ```
 
-Open `https://prism.localhost:8888`.
+Open `https://prism.localhost`.
 
 Stop it with:
 
@@ -199,7 +199,7 @@ ssh user@YOUR_SERVER_IP_OR_DOMAIN "cd /home/ubuntu/frontlobby/prism && PRISM_IMA
 
 Update the GitHub App settings before deployment:
 
-- **Homepage URL**: `https://prism.localhost:8888`, or the public HTTPS hostname provided by the shared proxy
+- **Homepage URL**: `https://prism.localhost`, or the public HTTPS hostname provided by the shared proxy
 - **Callback URL**: use the same URL as the homepage if configured
 - **Device Flow**: enabled
 
@@ -340,9 +340,9 @@ They are spelled after FrontLobby's `npm start` where the two overlap. PRism has
 | "Authorization was denied"    | You clicked Cancel on the GitHub page — try again                                      |
 | "Session expired"             | Sign out and sign in again                                                             |
 | No PRs showing                | Ensure the GitHub App is installed on the repositories and has pull request access     |
-| HMR not updating in dev       | Confirm `VITE_DEV_ORIGIN` matches your proxy URL (`https://prism.localhost:8888`)      |
+| HMR not updating in dev       | Confirm `VITE_DEV_ORIGIN` matches your proxy URL (`https://prism.localhost`)      |
 | `web-proxy` network missing   | Start the shared proxy stack first; PRism's Compose file expects that external network |
-| `prism.localhost:8888` fails  | Confirm the shared proxy is running and the PRism container is attached to `web-proxy` |
+| `prism.localhost` fails  | Confirm the shared proxy is running and the PRism container is attached to `web-proxy` |
 
 ## License
 

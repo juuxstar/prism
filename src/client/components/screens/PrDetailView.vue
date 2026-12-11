@@ -88,9 +88,6 @@
 							<pinned-pr-bar align="right" @open-pr="openPinnedPr" />
 							<claude-notes-tray
 								:notes="claudeNotes"
-								:pr="pr"
-								:owner="owner"
-								:repo="repo"
 								:pr-number="prNumber"
 								:checkout-state="checkoutState"
 								:current-file-path="currentPrFilePath"
@@ -99,6 +96,7 @@
 								@remove-note="onRemoveClaudeNote"
 								@clear-notes="onClearClaudeNotes"
 								@group-finished="refreshDetail"
+								@show-overview="switchTab('overview')"
 							/>
 							<template v-if="pendingComments.length">
 								<button
@@ -132,7 +130,10 @@
 						:repo="repo"
 						:pr-number="routeBackedPrNumber"
 						:checkout-status="checkoutStatus"
+						:claude-notes="claudeNotes"
+						@claude-notes-sent="onClearClaudeNotes"
 						@open-review-in-files="onOpenReviewInFiles"
+						@open-local-files="switchTab('local-files')"
 						@worktree-changed="onWorktreeChanged"
 						@pr-changed="loadAll"
 						@merged="refreshMergedPullRequest"

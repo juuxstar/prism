@@ -1,7 +1,7 @@
-import type { StackLayer }                  from '@/lib/api/gitCheckoutClient';
-import type { BlobTarget }                  from '@/lib/store/blobCache';
-import { clearBlobs, peekBlob, storeBlob }  from '@/lib/store/blobCache';
-import type { ReviewDecision, ViewedState } from '@/lib/store/prStore';
+import type { StackLayer, StackLayerCommit } from '@/lib/api/gitCheckoutClient';
+import type { BlobTarget }                   from '@/lib/store/blobCache';
+import { clearBlobs, peekBlob, storeBlob }   from '@/lib/store/blobCache';
+import type { ReviewDecision, ViewedState }  from '@/lib/store/prStore';
 import {
 	behindCounts, clearStores, detailedChecks, issueComments, mergeBases, prBotCounts, prChecks, prDetails, prFiles, prKey, prMergeability, prStats,
 	repoKey, repoLabels, reviewComments, reviewDecision, viewedState
@@ -353,6 +353,7 @@ class GitHubAPI {
 	async fetchAccessibleRepos(): Promise<AccessibleRepo[]> {
 		const repos = await this.fetchAllPages('/user/repos?affiliation=owner,collaborator,organization_member&sort=updated');
 		return repos
+			.filter((repo: any) => !repo.archived)
 			.map((repo: any) => ({
 				fullName   : repo.full_name as string,
 				ownerLogin : repo.owner?.login as string,
@@ -1002,6 +1003,30 @@ class GitHubAPI {
 		return layers;
 	}
 
+	/**
+	 * The commits on `parentRef` that a stacked PR at `headSha` does not have yet. Merges, and anything that is
+	 * already on `targetRef`, are left out: the restack replays the PR's own commits past what is left, and stops
+	 * if they touch the same lines. Null when GitHub cannot say.
+	 */
+	async fetchCommitsMissingFromStackLayer(owner: string, repo: string, targetRef: string, parentRef: string, headSha: string): Promise<StackLayerCommit[] | null> {
+		const compare = (base: string, head: string) => this.apiFetch(`/repos/${owner}/${repo}/compare/${base}...${head}?per_page=100`, {
+			cache : 'no-store',
+		});
+		try {
+			const [ missing, parentOwn ] = await Promise.all([
+				compare(headSha, encodeURIComponent(parentRef)),
+				compare(encodeURIComponent(targetRef), encodeURIComponent(parentRef)),
+			]);
+			const own = new Set<string>((parentOwn?.commits || []).map((commit: any) => commit.sha));
+			return (missing?.commits || [])
+				.filter((commit: any) => own.has(commit.sha) && (commit.parents?.length ?? 1) === 1)
+				.map((commit: any) => ({ sha : commit.sha, subject : String(commit.commit?.message || '').split('\n')[0] }));
+		}
+		catch {
+			return null;
+		}
+	}
+
 	/** Get the current result of an accepted asynchronous pull-request merge. */
 	async fetchAsyncMergeResult(owner: string, repo: string, number: number, uuid: string): Promise<AsyncMergeResult> {
 		return this.apiFetch(`/repos/${owner}/${repo}/pulls/${number}/merge-async/${encodeURIComponent(uuid)}?prism_refresh=${Date.now()}`, {
@@ -1282,7 +1307,7 @@ class GitHubAPI {
 	}
 
 	async fetchTestFailures(owner: string, repo: string, check: CheckRunDetail): Promise<TestFailure[]> {
-		const workflowRunId = check.url?.match(/\/actions\/runs\/(\d+)/)?.[1];
+		const workflowRunId = workflowRunIdFromUrl(check.url);
 		if (!workflowRunId) {
 			return [];
 		}
@@ -1300,6 +1325,19 @@ class GitHubAPI {
 			.filter(Boolean)
 			.map(line => parseTestFailure(line))
 			.filter((failure): failure is TestFailure => failure !== null);
+	}
+
+	/**
+	 * Re-runs only the failed jobs of every GitHub Actions workflow run behind the given checks. A run is named
+	 * once however many of its jobs failed; checks that are not Actions runs (external status contexts) are skipped.
+	 * Returns how many workflow runs were restarted.
+	 */
+	async rerunFailedJobs(owner: string, repo: string, checks: CheckRunDetail[]): Promise<number> {
+		const runIds = new Set(checks.map(check => workflowRunIdFromUrl(check.url)).filter((id): id is string => Boolean(id)));
+		await Promise.all([ ...runIds ].map(runId => this.apiRequest(`/repos/${owner}/${repo}/actions/runs/${runId}/rerun-failed-jobs`, {
+			method : 'POST',
+		})));
+		return runIds.size;
 	}
 
 	async fetchRepoLabels(owner: string, repo: string, forceRefresh = false): Promise<RepoLabel[]> {
@@ -1841,6 +1879,10 @@ function refDescriptor(repository: any, refName: unknown, oid: unknown): { ref: 
 		return null;
 	}
 	return { ref : refName, sha : typeof oid === 'string' ? oid : '', repo : { full_name : fullName } };
+}
+
+function workflowRunIdFromUrl(url: string | null): string | null {
+	return url?.match(/\/actions\/runs\/(\d+)/)?.[1] ?? null;
 }
 
 function rateLimitResetFromHeaders(resetHeader: string | null, retryAfter: string | null): Date | null {

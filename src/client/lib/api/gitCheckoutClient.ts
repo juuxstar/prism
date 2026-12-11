@@ -40,6 +40,13 @@ export interface StackLayer {
 	headSha: string;
 	baseRef?: string;
 	parent: number;
+	/** Commits of the layer below that this one does not have yet, when checked before a merge. */
+	missing?: StackLayerCommit[];
+}
+
+export interface StackLayerCommit {
+	sha: string;
+	subject: string;
 }
 
 export interface RestackResult {
@@ -65,6 +72,11 @@ export interface PullRequestCheckoutState {
 	branch: string;
 	shaMatches: boolean;
 	isMain: boolean;
+	dirty: boolean;
+	/** Commits on the worktree's branch and not on GitHub's copy of it, as of the last fetch. */
+	aheadCount: number;
+	/** Commits on GitHub's copy of the branch and not in the worktree, as of the last fetch. */
+	behindCount: number;
 }
 
 export interface LocalPrFileContent {
@@ -234,12 +246,15 @@ export function checkoutStateForPr(pr: any, status: GitWorkspaceStatus | null): 
 		return null;
 	}
 	return {
-		checkedOut : true,
-		path       : match.path,
-		hostPath   : match.hostPath,
-		label      : match.label,
-		branch     : match.branch,
-		shaMatches : Boolean(headSha && match.headSha === headSha),
-		isMain     : match.isMain,
+		checkedOut  : true,
+		path        : match.path,
+		hostPath    : match.hostPath,
+		label       : match.label,
+		branch      : match.branch,
+		shaMatches  : Boolean(headSha && match.headSha === headSha),
+		isMain      : match.isMain,
+		dirty       : match.dirty,
+		aheadCount  : match.aheadCount ?? 0,
+		behindCount : match.behindCount ?? 0,
 	};
 }

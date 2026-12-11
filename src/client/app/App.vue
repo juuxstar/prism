@@ -22,6 +22,7 @@
 		@dismiss="dismissGithubStatus"
 	/>
 	<rate-limit-banner :visible="rateLimitVisible" :message="rateLimitMessage" @dismiss="dismissRateLimit" />
+	<auto-merge-notice v-if="currentScreen === 'pr'" />
 	<auth-screen v-if="currentScreen === 'auth'" :disabled="loginDisabled" @login="handleLogin" />
 	<device-screen v-if="currentScreen === 'device'" :code="deviceCode" :url="deviceUrl" @cancel="handleCancelAuth" />
 	<loading-screen v-if="currentScreen === 'loading'" />
@@ -81,6 +82,7 @@ import type { GitWorkspaceStatus }       from '@/lib/api/gitCheckoutClient';
 import { checkoutMatchesPullRequest, fetchGitWorkspaceStatus } from '@/lib/api/gitCheckoutClient';
 import type { AccessibleRepo, ApiError } from '@/lib/api/githubClient';
 import GitHubClient                      from '@/lib/api/githubClient';
+import { autoMergeState, startAutoMergePolling, stopAutoMergePolling }                          from '@/lib/autoMerge';
 import { BackgroundActivity }            from '@/lib/backgroundActivity';
 import { clearDashboardSnapshot, readDashboardSnapshot, writeDashboardSnapshot }                from '@/lib/dashboardSnapshot';
 import { fetchGithubDashboardStatus, type GithubStatusBannerLevel }                             from '@/lib/githubStatus';
@@ -185,10 +187,24 @@ export default class App extends Vue {
 		this.init();
 	}
 
+	/** The PRs the server has auto-merged; a new one leaves the board, so the board re-reads. */
+	get autoMergedKeys(): string {
+		return autoMergeState.entries.filter(entry => entry.state === 'merged').map(entry => `${entry.repo}#${entry.number}`).join(' ');
+	}
+
+	@Watch('autoMergedKeys')
+	onAutoMerged(now: string, before: string) {
+		const seen = new Set(before.split(' '));
+		if (now && now.split(' ').some(key => !seen.has(key))) {
+			void this.handleRefresh(false);
+		}
+	}
+
 	beforeUnmount() {
 		this.saveSnapshot();
 		this.stopChecksPolling();
 		this.stopGithubStatusPolling();
+		stopAutoMergePolling();
 	}
 
 	// ── Screen management ──────────────────────────────────
@@ -752,6 +768,7 @@ export default class App extends Vue {
 			this.fetchAndRenderBranches();
 			this.refreshGithubStatus();
 			this.startGithubStatusPolling();
+			startAutoMergePolling();
 		}
 		catch (error: any) {
 			const handled = await this.handleApiError(error);

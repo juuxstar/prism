@@ -7,17 +7,16 @@ import { GitService }                 from './GitService.js';
 import { BadRequestError, HttpError } from './httpErrors.js';
 
 /** Inside the worktree, so the session Claude runs there reads the notes by a relative path. */
-const NOTES_DIR          = '.prism';
-const GROUPS_SUBDIR      = 'review';
-const FORMAT_VERSION     = 1;
-const MAX_NOTES          = 100;
-const MAX_BODY_CHARS     = 8000;
-const MAX_CODE_CHARS     = 20_000;
-const GROUP_ID_PATTERN   = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const SESSION_ID_PATTERN = /^local_[0-9a-f-]{36}$/i;
-const NOTE_SCOPES        = new Set([ 'pr', 'file', 'lines' ]);
-const NOTE_TYPES         = new Set([ 'suggestion', 'change-required', 'question' ]);
-const OPEN_STATUSES      = new Set([ 'queued', 'working' ]);
+const NOTES_DIR        = '.prism';
+const GROUPS_SUBDIR    = 'review';
+const FORMAT_VERSION   = 1;
+const MAX_NOTES        = 100;
+const MAX_BODY_CHARS   = 8000;
+const MAX_CODE_CHARS   = 20_000;
+const GROUP_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NOTE_SCOPES      = new Set([ 'pr', 'file', 'lines' ]);
+const NOTE_TYPES       = new Set([ 'suggestion', 'change-required', 'question' ]);
+const OPEN_STATUSES    = new Set([ 'queued', 'working' ]);
 
 /**
  * Review notes meant for Claude rather than GitHub. Sending a batch of them writes one group file into the PR's
@@ -27,11 +26,9 @@ const OPEN_STATUSES      = new Set([ 'queued', 'working' ]);
 export class ClaudeNotesService {
 
 	private gitService: GitService;
-	private desktopSessionsDir?: string;
 
-	constructor(gitService: GitService, desktopSessionsDir?: string) {
-		this.gitService         = gitService;
-		this.desktopSessionsDir = desktopSessionsDir;
+	constructor(gitService: GitService) {
+		this.gitService = gitService;
 	}
 
 	async sendGroup(rawWorktreePath: unknown, rawPr: unknown, rawNotes: unknown): Promise<SentNoteGroup> {
@@ -39,15 +36,14 @@ export class ClaudeNotesService {
 		const pr       = requirePr(rawPr);
 		const notes    = requireNotes(rawNotes);
 
-		// One commit for the whole group can only hold Claude's own edits if the worktree starts out clean.
+		// One commit for the whole group can only hold Claude's own edits if the worktree starts out clean. The worktree
+		// need not be at the PR's head: the skill pulls a worktree that is behind, and each note carries its code, so
+		// lines that moved are found by their text.
 		if (checkout.dirty) {
 			throw new HttpError(409, `${checkout.label} has uncommitted changes. Commit or discard them first, so Claude's commit holds only its own edits.`);
 		}
 		if (checkout.branch !== pr.headRef) {
 			throw new HttpError(409, `${checkout.label} is on ${checkout.branch || 'a detached HEAD'}, not ${pr.headRef}.`);
-		}
-		if (checkout.headSha !== pr.headSha) {
-			throw new HttpError(409, `${checkout.label} is not at the PR's head commit. Pull it first, so the notes' line numbers match.`);
 		}
 		const open = (await this.readGroups(checkout, pr.number)).find(group => OPEN_STATUSES.has(group.status));
 		if (open) {
@@ -65,12 +61,7 @@ export class ClaudeNotesService {
 		const dir = await ensureGroupsDir(checkout);
 		await writeJsonAtomic(join(dir, `${group.id}.json`), group);
 
-		return {
-			group,
-			file     : `${NOTES_DIR}/${GROUPS_SUBDIR}/${group.id}.json`,
-			hostPath : checkout.hostPath || checkout.path,
-			session  : await this.findDesktopSession(checkout.hostPath || checkout.path),
-		};
+		return { group, file : `${NOTES_DIR}/${GROUPS_SUBDIR}/${group.id}.json` };
 	}
 
 	/** Newest first. A worktree notes were never sent to has no groups, which is not an error. */
@@ -111,34 +102,6 @@ export class ClaudeNotesService {
 			.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
 	}
 
-	/**
-	 * The Claude desktop app's most recently active Code session in this folder, read from the per-session records it
-	 * keeps under its Application Support folder (mounted read-only). That format is the app's own and undocumented, so
-	 * anything unreadable means "no session" and the caller starts a new one.
-	 */
-	private async findDesktopSession(hostPath: string): Promise<DesktopSession | null> {
-		if (!this.desktopSessionsDir) {
-			return null;
-		}
-		let best: DesktopSession & { lastActivityAt: number } | null = null;
-		for (const file of await listSessionRecords(this.desktopSessionsDir)) {
-			try {
-				const record = JSON.parse(await readFile(file, 'utf8'));
-				if (record?.cwd !== hostPath || record.isArchived || typeof record.sessionId !== 'string' || !SESSION_ID_PATTERN.test(record.sessionId)) {
-					continue;
-				}
-				const lastActivityAt = Number(record.lastActivityAt) || 0;
-				if (!best || lastActivityAt > best.lastActivityAt) {
-					best = { id : record.sessionId, title : typeof record.title === 'string' ? record.title : '', lastActivityAt };
-				}
-			}
-			catch {
-				// A record being rewritten, or one in a shape this does not know, is skipped.
-			}
-		}
-		return best ? { id : best.id, title : best.title } : null;
-	}
-
 	/** Only detected checkouts are accepted, so a request can never write outside a worktree PRism already lists. */
 	private async requireCheckout(rawWorktreePath: unknown): Promise<GitCheckout> {
 		if (typeof rawWorktreePath !== 'string' || !rawWorktreePath) {
@@ -167,20 +130,6 @@ async function writeJsonAtomic(file: string, value: unknown): Promise<void> {
 	const temp = `${file}.${process.pid}.tmp`;
 	await writeFile(temp, `${JSON.stringify(value, null, '\t')}\n`);
 	await rename(temp, file);
-}
-
-/** `<account>/<org>/local_<id>.json`; deleted sessions are kept under a `deleted_` prefix and skipped. */
-async function listSessionRecords(root: string): Promise<string[]> {
-	const files: string[] = [];
-	const accounts        = await readdir(root, { withFileTypes : true }).catch(() => []);
-	for (const account of accounts.filter(entry => entry.isDirectory())) {
-		const orgs = await readdir(join(root, account.name), { withFileTypes : true }).catch(() => []);
-		for (const org of orgs.filter(entry => entry.isDirectory())) {
-			const names = await readdir(join(root, account.name, org.name)).catch(() => []);
-			files.push(...names.filter(name => name.startsWith('local_') && name.endsWith('.json')).map(name => join(root, account.name, org.name, name)));
-		}
-	}
-	return files;
 }
 
 function requirePr(raw: any): ClaudeNoteGroup['pr'] {
@@ -275,15 +224,8 @@ export interface ClaudeNoteGroup {
 	summary?: string;
 }
 
-export interface DesktopSession {
-	id: string;
-	title: string;
-}
-
 export interface SentNoteGroup {
 	group: ClaudeNoteGroup;
 	/** Relative to the worktree. */
 	file: string;
-	hostPath: string;
-	session: DesktopSession | null;
 }

@@ -1,0 +1,44 @@
+/* Status and type badges shared by the Claude notes panel and the Overview card, filled like the comment badges. */
+/* ds-allow-hardcode:start PRism has no spacing or type scale; these sizes match the Overview's comment badges. */
+.claude-tray-type,
+.claude-tray-status {
+	flex-shrink: 0;
+	padding: 2px 6px;
+	border-radius: 4px;
+	text-transform: uppercase;
+	letter-spacing: 0.4px;
+	background: var(--bg-tertiary);
+	color: var(--text-tertiary);
+
+	&.type-suggestion {
+		background: var(--chip-purple-bg);
+		color: var(--accent-purple);
+	}
+	&.type-change-required {
+		background: var(--chip-orange-bg);
+		color: var(--accent-orange);
+	}
+	&.type-question {
+		background: var(--chip-blue-bg);
+		color: var(--accent-blue);
+	}
+	&.status-queued,
+	&.status-working {
+		background: var(--accent-claude-bg);
+		color: var(--accent-claude);
+	}
+	&.status-applied,
+	&.status-done {
+		background: var(--chip-green-bg);
+		color: var(--accent-green);
+	}
+	&.status-answered {
+		background: var(--chip-blue-bg);
+		color: var(--accent-blue);
+	}
+	&.status-failed {
+		background: color-mix(in srgb, var(--accent-red) 12%, transparent);
+		color: var(--accent-red);
+	}
+}
+/* ds-allow-hardcode:end */

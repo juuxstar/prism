@@ -10,9 +10,9 @@ export class ClaudeNotesApi extends DecoratedRouter {
 
 	private notesService: ClaudeNotesService;
 
-	constructor(workspaceDir: string, checkoutHostDir?: string, desktopSessionsDir?: string) {
+	constructor(workspaceDir: string, checkoutHostDir?: string) {
 		super();
-		this.notesService = new ClaudeNotesService(new GitService(workspaceDir, undefined, checkoutHostDir), desktopSessionsDir);
+		this.notesService = new ClaudeNotesService(new GitService(workspaceDir, undefined, checkoutHostDir));
 	}
 
 	/** A group carries each note's selected code, which can outgrow the parser's 100kb default. */
