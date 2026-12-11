@@ -33,8 +33,8 @@
 </template>
 
 <script setup lang="ts">
-import PrModalDialog            from '@/components/pr/PrModalDialog.vue';
-import type { TrivialReason }   from '@/lib/diff/trivialChange';
+import PrModalDialog          from '@/components/pr/PrModalDialog.vue';
+import type { TrivialReason } from '@/lib/diff/trivialChange';
 
 defineProps<{
 	open: boolean;

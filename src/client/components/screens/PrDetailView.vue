@@ -298,16 +298,16 @@ export default class PrDetailView extends Vue {
 	/** Notes for Claude not sent yet; kept per pull request, not per head commit, since Claude's own commits move it. */
 	claudeNotes: ClaudeNoteDraft[]                             = [];
 	/** The file last shown on the PR Files tab, or -1 before it reports one. */
-	prFilesIndex                                               = -1;
-	prNodeId                                                   = '';
-	submittingReview                                           = false;
-	titleEditOpen                                              = false;
+	prFilesIndex     = -1;
+	prNodeId         = '';
+	submittingReview = false;
+	titleEditOpen    = false;
 	/** Files whose changes `findTrivialFiles` found skippable, by path, for the current file list. */
-	trivialFiles: Record<string, TrivialReason>                = {};
-	trivialViewedConfirmOpen                                   = false;
-	trivialViewedConfirmError                                  = '';
-	markingTrivialViewed                                       = false;
-	checkoutStatus: GitWorkspaceStatus | null                  = null;
+	trivialFiles: Record<string, TrivialReason> = {};
+	trivialViewedConfirmOpen                    = false;
+	trivialViewedConfirmError                   = '';
+	markingTrivialViewed                        = false;
+	checkoutStatus: GitWorkspaceStatus | null   = null;
 	refreshing                                                 = false;
 	/** Re-reads the view starts on its own, which spin the Refresh button without claiming it. */
 	background                                                 = new BackgroundActivity();
@@ -327,8 +327,8 @@ export default class PrDetailView extends Vue {
 	_loadViewedStatePromise: Promise<void> | null = null;
 	/** The file list the last trivial-change scan ran over, so a tab switch does not repeat it. */
 	_trivialScannedFiles: PRFile[] | null = null;
-	embeddedFileIndex = 0;
-	localFileIndex    = 0;
+	embeddedFileIndex                     = 0;
+	localFileIndex                        = 0;
 
 	@Watch('hljsTheme')
 	onHljsThemeChanged(val: string) {

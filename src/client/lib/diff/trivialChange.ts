@@ -1,5 +1,5 @@
-import type { PRFile }   from '@/lib/api/githubClient';
-import { parseHunks }    from '@/lib/diff/patchDiff';
+import type { PRFile } from '@/lib/api/githubClient';
+import { parseHunks }  from '@/lib/diff/patchDiff';
 
 /**
  * Finds the changed files whose diff a reviewer can skip: changes that make no difference to what the code
@@ -43,7 +43,7 @@ export async function findTrivialFiles(
 		}
 	}
 
-	let next = 0;
+	let next     = 0;
 	const worker = async () => {
 		while (next < toRead.length) {
 			const file = toRead[next++];
@@ -200,7 +200,7 @@ function parseSource(text: string, filename: string): ParsedSource {
 }
 
 function addScript(parsed: ParsedSource, source: string) {
-	const tokens = lex(source);
+	const tokens        = lex(source);
 	const kept: Token[] = [];
 
 	for (let i = 0; i < tokens.length;) {
@@ -289,8 +289,8 @@ function importsCompatible(before: ParsedSource, after: ParsedSource): boolean {
  */
 function parseImport(tokens: Token[], start: number): { bindings: ImportBinding[]; end: number } | null {
 	const parsed: Omit<ImportBinding, 'source'>[] = [];
-	let i = start + 1;
-	const text = (at: number) => tokens[at]?.text;
+	let i        = start + 1;
+	const text   = (at: number) => tokens[at]?.text;
 	const isName = (at: number) => tokens[at]?.kind === 'word';
 
 	if (text(i) === 'type' && (text(i + 1) === '{' || text(i + 1) === '*' || (isName(i + 1) && text(i + 1) !== 'from'))) {
@@ -329,8 +329,8 @@ function parseImport(tokens: Token[], start: number): { bindings: ImportBinding[
 				if (!isName(i + 1)) {
 					return null;
 				}
-				local = text(i + 1)!;
-				i    += 2;
+				local  = text(i + 1)!;
+				i     += 2;
 			}
 			else if (imported.kind === 'string') {
 				return null;
@@ -349,8 +349,8 @@ function parseImport(tokens: Token[], start: number): { bindings: ImportBinding[
 	if (!parsed.length || text(i) !== 'from' || tokens[i + 1]?.kind !== 'string') {
 		return null;
 	}
-	const source = canonicalString(tokens[i + 1].text);
-	i += 2;
+	const source  = canonicalString(tokens[i + 1].text);
+	i            += 2;
 	if (text(i) === 'with' || text(i) === 'assert') {
 		return null;
 	}
@@ -408,7 +408,7 @@ function tokenKey(token: Token, prev: Token | undefined, next: Token | undefined
 		case 'word':
 			return RESTRICTED_WORDS.has(token.text) && next?.newlineBefore ? `w${token.text}\n` : `w${token.text}`;
 		case 'punct': {
-			const glued = token.gluedBefore && prev?.kind === 'punct' && OPERATOR_CHARS.has(prev.text) && OPERATOR_CHARS.has(token.text);
+			const glued        = token.gluedBefore && prev?.kind === 'punct' && OPERATOR_CHARS.has(prev.text) && OPERATOR_CHARS.has(token.text);
 			const breaksBefore = (token.text === '+' || token.text === '-') && next?.text === token.text && next.gluedBefore && token.newlineBefore;
 			return `p${glued ? '~' : ''}${breaksBefore ? '\n' : ''}${token.text}`;
 		}
@@ -423,15 +423,15 @@ function canonicalString(raw: string): string {
 	if (raw.length < 2 || raw[raw.length - 1] !== quote) {
 		return raw;
 	}
-	return raw.slice(1, -1).replace(/\\([\s\S])/g, (m, ch: string) => (ch === '"' || ch === '\'' ? ch : m));
+	return raw.slice(1, -1).replace(/\\([\s\S])/g, (m, ch: string) => (ch === '"' || ch === "'" ? ch : m));
 }
 
 /** A small JavaScript/TypeScript tokenizer: just enough to tell code from strings, templates, regexes and comments. */
 function lex(src: string): Token[] {
 	const tokens: Token[] = [];
-	let i       = 0;
-	let newline = false;
-	let space   = false;
+	let i                 = 0;
+	let newline           = false;
+	let space             = false;
 
 	while (i < src.length) {
 		const c = src[i];
@@ -454,10 +454,10 @@ function lex(src: string): Token[] {
 		}
 		else if (c === '/' && src[i + 1] === '*') {
 			const end = src.indexOf('*/', i + 2);
-			i    = end < 0 ? src.length : end + 2;
-			kind = 'comment';
+			i         = end < 0 ? src.length : end + 2;
+			kind      = 'comment';
 		}
-		else if (c === '"' || c === '\'') {
+		else if (c === '"' || c === "'") {
 			i    = skipQuoted(src, i);
 			kind = 'string';
 		}
@@ -536,7 +536,7 @@ function skipBraced(src: string, i: number): number {
 	let depth = 1;
 	while (i < src.length) {
 		const c = src[i];
-		if (c === '\'' || c === '"') {
+		if (c === "'" || c === '"') {
 			i = skipQuoted(src, i);
 		}
 		else if (c === '`') {
@@ -547,7 +547,7 @@ function skipBraced(src: string, i: number): number {
 		}
 		else if (c === '/' && src[i + 1] === '*') {
 			const end = src.indexOf('*/', i + 2);
-			i = end < 0 ? src.length : end + 2;
+			i         = end < 0 ? src.length : end + 2;
 		}
 		else {
 			if (c === '{') {
@@ -594,10 +594,7 @@ function regexAllowedAfter(prev: Token | undefined): boolean {
 	if (prev.kind === 'word') {
 		return REGEX_PRECEDING_WORDS.has(prev.text);
 	}
-	if (prev.kind === 'punct') {
-		return prev.text !== ')' && prev.text !== ']' && prev.text !== '}';
-	}
-	return prev.kind === 'comment';
+	return prev.kind === 'punct' ? prev.text !== ')' && prev.text !== ']' && prev.text !== '}' : prev.kind === 'comment';
 }
 
 function collapseWhitespace(text: string): string {
@@ -612,25 +609,25 @@ function isPatchMetadata(line: { type: string; content: string }): boolean {
 	return line.type === 'context' && line.content.startsWith('\\');
 }
 
-const SCRIPT_FILE               = /\.(?:[cm]?[jt]sx?|vue|svelte)$/i;
-const COMPONENT_FILE            = /\.(?:vue|svelte)$/i;
-const SCRIPT_BLOCK              = /(<script\b[^>]*>)([\s\S]*?)<\/script\s*>/gi;
+const SCRIPT_FILE    = /\.(?:[cm]?[jt]sx?|vue|svelte)$/i;
+const COMPONENT_FILE = /\.(?:vue|svelte)$/i;
+const SCRIPT_BLOCK   = /(<script\b[^>]*>)([\s\S]*?)<\/script\s*>/gi;
 /** Indentation carries meaning, so only whitespace inside or at the end of a line may change. */
-const INDENT_SENSITIVE_FILE     = /(?:\.(?:py|pyi|pyw|ya?ml|pug|jade|haml|slim|coffee|sass|styl|nim|fs|fsx|hs|elm)|(?:^|\/)(?:[^/]*\.mk|(?:GNU)?[Mm]akefile))$/;
+const INDENT_SENSITIVE_FILE = /(?:\.(?:py|pyi|pyw|ya?ml|pug|jade|haml|slim|coffee|sass|styl|nim|fs|fsx|hs|elm)|(?:^|\/)(?:[^/]*\.mk|(?:GNU)?[Mm]akefile))$/;
 /** Whitespace anywhere can change the output, so these are never skipped as whitespace-only. */
 const WHITESPACE_SENSITIVE_FILE = /\.(?:md|markdown|mdx|txt|rst|adoc|tsv|diff|patch|snap)$/i;
 /** Lines that could belong to an import declaration, including the names inside a multi-line `{ … }`. */
-const IMPORT_LIKE_LINE          = /^\s*(?:import\b|\}?\s*from\s*['"]|(?:(?:type\s+)?[\w$]+(?:\s+as\s+[\w$]+)?\s*,?\s*)+\}?\s*$)/;
-const SCREEN_TOKEN              = /[\p{L}\p{N}_$]+|[^\s,()'"`;\\]/gu;
-const WORD_CHAR                 = /[\p{L}\p{N}_$‌‍]/u;
-const WORD_RUN                  = /[\p{L}\p{N}_$‌‍]+/uy;
-const WORD_GLOBAL               = /[\p{L}\p{N}_$]+/gu;
-const KEBAB_WORD                = /[a-z][a-z0-9]*(?:-[a-z0-9]+)+/g;
-const CLOSERS                   = new Set([ ')', ']', '}' ]);
-const OPERATOR_CHARS            = new Set([ ...'+-*/%&|^!~<>=?.:' ]);
+const IMPORT_LIKE_LINE = /^\s*(?:import\b|\}?\s*from\s*['"]|(?:(?:type\s+)?[\w$]+(?:\s+as\s+[\w$]+)?\s*,?\s*)+\}?\s*$)/;
+const SCREEN_TOKEN     = /[\p{L}\p{N}_$]+|[^\s,()'"`;\\]/gu;
+const WORD_CHAR        = /[\p{L}\p{N}_$‌‍]/u;
+const WORD_RUN         = /[\p{L}\p{N}_$‌‍]+/uy;
+const WORD_GLOBAL      = /[\p{L}\p{N}_$]+/gu;
+const KEBAB_WORD       = /[a-z][a-z0-9]*(?:-[a-z0-9]+)+/g;
+const CLOSERS          = new Set([ ')', ']', '}' ]);
+const OPERATOR_CHARS   = new Set([ ...'+-*/%&|^!~<>=?.:' ]);
 /** A line break after these ends the statement (automatic semicolon insertion), so it is not just whitespace. */
-const RESTRICTED_WORDS          = new Set([ 'return', 'throw', 'break', 'continue', 'yield', 'async' ]);
-const REGEX_PRECEDING_WORDS     = new Set([ 'return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await' ]);
+const RESTRICTED_WORDS      = new Set([ 'return', 'throw', 'break', 'continue', 'yield', 'async' ]);
+const REGEX_PRECEDING_WORDS = new Set([ 'return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await' ]);
 
 export type TrivialReason = 'whitespace' | 'formatting' | 'imports';
 
