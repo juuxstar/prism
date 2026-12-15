@@ -52,15 +52,20 @@ export function isAutoMergeActive(entry: AutoMergeEntry | null): boolean {
 	return entry?.state === 'waiting' || entry?.state === 'merging';
 }
 
-export async function armAutoMerge(owner: string, repo: string, number: number): Promise<void> {
-	await requestJson('POST', '/api/auto-merge/arm', { repo : `${owner}/${repo}`, number });
+/** With `skipReview`, it merges once the checks pass without waiting for a review the branch rules require. */
+export async function armAutoMerge(owner: string, repo: string, number: number, skipReview = false): Promise<void> {
+	await requestJson('POST', '/api/auto-merge/arm', { repo : `${owner}/${repo}`, number, skipReview });
 	await refreshAutoMerge();
 }
 
-/** What the server would wait for before merging this PR right now; null when it would merge straight away. */
-export async function previewAutoMerge(owner: string, repo: string, number: number): Promise<string | null> {
+/** What the server would wait for before merging this PR right now, with and without waiting for a required review. */
+export async function previewAutoMerge(owner: string, repo: string, number: number): Promise<AutoMergePreview> {
 	const result = await requestJson('POST', '/api/auto-merge/preview', { repo : `${owner}/${repo}`, number });
-	return typeof result?.blocker === 'string' ? result.blocker : null;
+	return {
+		blocker               : typeof result?.blocker === 'string' ? result.blocker : null,
+		blockerSkippingReview : typeof result?.blockerSkippingReview === 'string' ? result.blockerSkippingReview : null,
+		reviewRequired        : Boolean(result?.reviewRequired),
+	};
 }
 
 /** Turns auto-merge off for a PR still waiting, or clears a finished one once its outcome has been seen. */
@@ -101,4 +106,15 @@ export interface AutoMergeEntry {
 	mergedAt?: string;
 	/** What went wrong after the merge: a stacked PR left unrebased, a worktree left alone. */
 	problems?: string[];
+	/** Armed not to wait for a review the branch rules require. */
+	skipReview?: boolean;
+}
+
+export interface AutoMergePreview {
+	/** What it would wait for, or null when it would merge straight away. */
+	blocker: string | null;
+	/** The same, when it does not wait for a required review. */
+	blockerSkippingReview: string | null;
+	/** True when the branch rules want a review it does not have yet. */
+	reviewRequired: boolean;
 }

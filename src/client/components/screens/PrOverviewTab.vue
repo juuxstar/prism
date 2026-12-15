@@ -79,7 +79,7 @@
 							</button>
 						</div>
 						<p v-if="showMergeAction && autoMergeActive" class="pr-detail-automerge-status u-m-0 u-fs-12 u-text-secondary">
-							<span class="u-fw-600 u-text-primary">Auto-merge on.</span> {{ autoMergeEntry?.message }}
+							<span class="u-fw-600 u-text-primary">Auto-merge on{{ autoMergeEntry?.skipReview ? ', without waiting for a review' : '' }}.</span> {{ autoMergeEntry?.message }}
 						</p>
 						<div v-if="showGitActions" class="pr-detail-action-row u-flex u-flex-wrap u-items-center u-gap-2">
 							<span class="pr-detail-action-label u-fs-11 u-text-secondary u-uppercase u-tracking-wide u-flex-shrink-0">Git Actions</span>
@@ -537,7 +537,7 @@
 				:offer-auto-merge="offerAutoMerge"
 				:arming="armingAutoMerge"
 				:blocked-by="prBelow?.number"
-				:auto-merge-blocker="autoMergeBlocker"
+				:auto-merge-preview="autoMergePreview"
 				@close="closeMergeConfirm"
 				@confirm="confirmMergePr"
 				@auto-merge="confirmAutoMerge"
@@ -638,7 +638,9 @@ import type {
 	TestFailure
 } from '@/lib/api/githubClient';
 import GitHubClient, { isPullRequestConflicted, stripCommentTypePrefix } from '@/lib/api/githubClient';
-import { armAutoMerge, type AutoMergeEntry, autoMergeEntryFor, isAutoMergeActive, previewAutoMerge, removeAutoMerge } from '@/lib/autoMerge';
+import {
+	armAutoMerge, type AutoMergeEntry, autoMergeEntryFor, type AutoMergePreview, isAutoMergeActive, previewAutoMerge, removeAutoMerge
+} from '@/lib/autoMerge';
 import type { ClaudeNoteDraft } from '@/lib/claudeNotes';
 import type { CommentThread }   from '@/lib/diff/prDiffTypes';
 import { renderGithubMarkdown } from '@/lib/githubMarkdown';
@@ -745,9 +747,9 @@ export default class PrOverviewTab extends Vue {
 	prStack: PullRequestStackInfo | null = null;
 	/** The open PR this one is stacked on, native stack or hand-made: it has to merge first. */
 	prBelow: { number: number; title: string } | null = null;
-	armingAutoMerge                 = false;
-	autoMergeBlocker: string | null = null;
-	cancellingAutoMerge             = false;
+	armingAutoMerge                           = false;
+	autoMergePreview: AutoMergePreview | null = null;
+	cancellingAutoMerge                       = false;
 	/** The open PRs stacked on this one, read when the merge dialog opens: they are rebased once it merges. */
 	upstackLayers: StackLayer[] = [];
 	loadingMergeStack           = false;
@@ -1880,17 +1882,18 @@ export default class PrOverviewTab extends Vue {
 
 	/** The server's own reading of what auto-merge would wait for, so the dialog says it before it is armed. */
 	async loadAutoMergeBlocker(): Promise<void> {
-		this.autoMergeBlocker = await previewAutoMerge(this.owner, this.repo, this.prNumber).catch(() => null);
+		this.autoMergePreview = null;
+		this.autoMergePreview = await previewAutoMerge(this.owner, this.repo, this.prNumber).catch(() => null);
 	}
 
 	/** Hand the merge to the PRism server, which merges, restacks and retargets once the PR can merge. */
-	async confirmAutoMerge(): Promise<void> {
+	async confirmAutoMerge(skipReview = false): Promise<void> {
 		if (this.armingAutoMerge) {
 			return;
 		}
 		this.armingAutoMerge = true;
 		try {
-			await armAutoMerge(this.owner, this.repo, this.prNumber);
+			await armAutoMerge(this.owner, this.repo, this.prNumber, skipReview);
 		}
 		catch (error: any) {
 			this.mergePrError = `Could not turn on auto-merge: ${error?.message || 'unknown error'}`;

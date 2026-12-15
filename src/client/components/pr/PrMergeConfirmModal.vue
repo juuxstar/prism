@@ -21,6 +21,13 @@
 			does everything below. The PRism server does the watching, so this page can be closed; a worktree with uncommitted
 			changes is left alone.
 		</p>
+		<label v-if="offerAutoMerge && autoMergePreview?.reviewRequired" class="pr-merge-confirm-bypass u-flex u-gap-2">
+			<input v-model="skipReview" type="checkbox" :disabled="merging || arming" />
+			<span>
+				Don't wait for a review: merge once every check passes
+				<span class="pr-merge-confirm-repo">(bypasses the required review — needs bypass permission on {{ repo }})</span>
+			</span>
+		</label>
 		<p v-if="offerAutoMerge && autoMergeBlocker" class="pr-merge-confirm-body pr-merge-confirm-now u-fs-13">
 			Right now: {{ autoMergeBlocker }}.
 		</p>
@@ -88,7 +95,7 @@
 				type="button"
 				class="btn pr-merge-confirm-submit"
 				:disabled="merging || arming || bypassRules"
-				@click="$emit('auto-merge')"
+				@click="$emit('auto-merge', skipReview)"
 			>
 				<span v-if="arming" class="async-loader"></span>
 				<template v-else>Merge when ready</template>
@@ -98,8 +105,9 @@
 </template>
 
 <script setup lang="ts">
-import PrModalDialog       from '@/components/pr/PrModalDialog.vue';
-import type { StackLayer } from '@/lib/api/gitCheckoutClient';
+import PrModalDialog             from '@/components/pr/PrModalDialog.vue';
+import type { StackLayer }       from '@/lib/api/gitCheckoutClient';
+import type { AutoMergePreview } from '@/lib/autoMerge';
 
 import { computed, ref, watch } from 'vue';
 
@@ -119,11 +127,22 @@ const props = defineProps<{
 	arming: boolean;
 	/** The open PR this one is stacked on; it cannot merge now, only be armed to merge after that one. */
 	blockedBy?: number | null;
-	/** What auto-merge would wait for right now, as the server sees it. */
-	autoMergeBlocker?: string | null;
+	/** What auto-merge would wait for right now, as the server sees it, with and without waiting for a review. */
+	autoMergePreview?: AutoMergePreview | null;
 }>();
 
-defineEmits<{ close: []; confirm: [bypassRules: boolean]; 'auto-merge': [] }>();
+defineEmits<{ close: []; confirm: [bypassRules: boolean]; 'auto-merge': [skipReview: boolean] }>();
+
+/** Not waiting for a required review is chosen per PR, so it starts unticked each time the dialog opens. */
+const skipReview = ref(false);
+
+const autoMergeBlocker = computed(() => {
+	const preview = props.autoMergePreview;
+	if (!preview) {
+		return null;
+	}
+	return skipReview.value ? preview.blockerSkippingReview : preview.blocker;
+});
 
 /** Stacked PRs that lack commits of the layer below, so their rebase after the merge may stop on a conflict. */
 const staleLayers = computed(() => props.upstack.filter(layer => layer.missing?.length));
@@ -133,6 +152,7 @@ const bypassRules = ref(false);
 watch(() => props.open, open => {
 	if (open) {
 		bypassRules.value = false;
+		skipReview.value  = false;
 	}
 });
 </script>

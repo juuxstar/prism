@@ -25,7 +25,7 @@ export class AutoMergeApi extends DecoratedRouter {
 	@Post('/arm')
 	async arm(req: Request, res: Response) {
 		this.autoMerge.useAuthorization(req.headers.authorization);
-		res.json(await this.autoMerge.arm(req.body?.repo, req.body?.number));
+		res.json(await this.autoMerge.arm(req.body?.repo, req.body?.number, req.body?.skipReview));
 	}
 
 	@Post('/preview')

@@ -60,7 +60,12 @@ export class AutoMergeService {
 		return { paused : !this.authorization, entries : [ ...this.entries.values() ] };
 	}
 
-	async arm(rawRepo: unknown, rawNumber: unknown): Promise<AutoMergeEntry> {
+	/**
+	 * With `skipReview`, a review the branch rules require is not waited for: once every check passes, the merge goes
+	 * in with the signed-in user's bypass permission, as the PR page's "merge without waiting" does. GitHub still
+	 * decides; without that permission it refuses, and the entry says so.
+	 */
+	async arm(rawRepo: unknown, rawNumber: unknown, rawSkipReview?: unknown): Promise<AutoMergeEntry> {
 		await this.loaded;
 		const { repo, number } = requirePr(rawRepo, rawNumber);
 		if (!this.authorization) {
@@ -80,6 +85,7 @@ export class AutoMergeService {
 			armedAt       : new Date().toISOString(),
 			updatedAt     : new Date().toISOString(),
 			mergeAttempts : 0,
+			skipReview    : rawSkipReview === true || undefined,
 		};
 		this.entries.set(entryKey(repo, number), entry);
 		await this.save();
@@ -87,8 +93,11 @@ export class AutoMergeService {
 		return entry;
 	}
 
-	/** What auto-merge would wait for on this pull request right now, or null when it would merge straight away. */
-	async preview(rawRepo: unknown, rawNumber: unknown): Promise<{ blocker: string | null }> {
+	/**
+	 * What auto-merge would wait for on this pull request right now, or null when it would merge straight away; with
+	 * the same reading when the required review is skipped, and whether a review is what the branch rules ask for.
+	 */
+	async preview(rawRepo: unknown, rawNumber: unknown): Promise<AutoMergePreview> {
 		const { repo, number } = requirePr(rawRepo, rawNumber);
 		if (!this.authorization) {
 			throw new BadRequestError('Sign in to GitHub first');
@@ -97,7 +106,11 @@ export class AutoMergeService {
 		if (!pr || pr.merged || pr.state !== 'OPEN') {
 			throw new BadRequestError(`#${number} is not open`);
 		}
-		return { blocker : await this.findBlocker(repo, pr) };
+		return {
+			blocker               : await this.findBlocker(repo, pr, false),
+			blockerSkippingReview : await this.findBlocker(repo, pr, true),
+			reviewRequired        : pr.reviewDecision === 'REVIEW_REQUIRED' || pr.reviewDecision === 'CHANGES_REQUESTED',
+		};
 	}
 
 	/** Turns auto-merge off, or clears a finished entry once its outcome has been seen. */
@@ -174,7 +187,7 @@ export class AutoMergeService {
 			return;
 		}
 
-		const blocker = await this.findBlocker(entry.repo, pr);
+		const blocker = await this.findBlocker(entry.repo, pr, Boolean(entry.skipReview));
 		if (blocker) {
 			entry.message = blocker;
 			return;
@@ -182,8 +195,12 @@ export class AutoMergeService {
 		await this.merge(entry, pr);
 	}
 
-	/** What keeps the pull request from merging right now, or null when nothing does. */
-	private async findBlocker(repo: string, pr: PullRequestState): Promise<string | null> {
+	/**
+	 * What keeps the pull request from merging right now, or null when nothing does. With `skipReview`, rules that
+	 * block only for want of a review do not count, since the merge then goes in with the user's bypass permission;
+	 * a review that asks for changes still does.
+	 */
+	private async findBlocker(repo: string, pr: PullRequestState, skipReview: boolean): Promise<string | null> {
 		if (pr.isDraft) {
 			return 'Waiting for it to leave draft';
 		}
@@ -210,7 +227,13 @@ export class AutoMergeService {
 			case 'BEHIND':
 				return `Waiting for it to be brought up to date with ${pr.baseRefName}, which the branch rules require`;
 			case 'BLOCKED':
-				return 'Waiting for the branch rules, such as a required review';
+				if (skipReview && pr.reviewDecision === 'REVIEW_REQUIRED') {
+					return null;
+				}
+				if (pr.reviewDecision === 'CHANGES_REQUESTED') {
+					return 'Waiting for a reviewer who asked for changes to approve it';
+				}
+				return pr.reviewDecision === 'REVIEW_REQUIRED' ? 'Waiting for a required review' : 'Waiting for the branch rules';
 			case 'UNSTABLE':
 				return 'Waiting for every check to pass';
 			default:
@@ -233,12 +256,17 @@ export class AutoMergeService {
 		entry.mergeAttempts = (entry.mergeAttempts || 0) + 1;
 		await this.save();
 
+		// Only a merge the rules hold back for a review goes past them; anything else merges as usual.
+		const bypassRules = Boolean(entry.skipReview) && pr.mergeStateStatus === 'BLOCKED';
 		let result: any;
 		try {
-			result = await this.github('PUT', `/repos/${entry.repo}/pulls/${entry.number}/merge-async`, {
+			// Classic branch protection yields to an admin only on the synchronous endpoint; rulesets only to the
+			// async one's bypass_rules. So the synchronous merge goes first, as on the PR page.
+			result   = bypassRules ? await this.mergeAsAdmin(entry) : null;
+			result ??= await this.github('PUT', `/repos/${entry.repo}/pulls/${entry.number}/merge-async`, {
 				merge_method : 'squash',
-				merge_action : 'default',
-				bypass_rules : false,
+				merge_action : bypassRules ? 'direct_merge' : 'default',
+				bypass_rules : bypassRules,
 			}, [ 409 ]);
 		}
 		catch (error: any) {
@@ -258,6 +286,20 @@ export class AutoMergeService {
 		else {
 			entry.mergeUuid = result?.status === 'pending' ? result.details?.uuid : undefined;
 			entry.message   = entry.mergeUuid ? 'GitHub is merging it' : 'Waiting in the merge queue';
+		}
+	}
+
+	/** The synchronous squash merge, which lets an admin past classic branch protection; null when GitHub refuses it. */
+	private async mergeAsAdmin(entry: AutoMergeEntry): Promise<{ status: 'merged' } | null> {
+		try {
+			const body = await this.github('PUT', `/repos/${entry.repo}/pulls/${entry.number}/merge`, { merge_method : 'squash' });
+			return body?.merged === false ? null : { status : 'merged' };
+		}
+		catch (error) {
+			if (error instanceof GithubAuthError) {
+				throw error;
+			}
+			return null;
 		}
 	}
 
@@ -365,7 +407,7 @@ export class AutoMergeService {
 				repository(owner: $owner, name: $name) {
 					defaultBranchRef { name }
 					pullRequest(number: $number) {
-						title state merged isDraft mergeable mergeStateStatus
+						title state merged isDraft mergeable mergeStateStatus reviewDecision
 						headRefName headRefOid baseRefName
 						commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
 							__typename
@@ -387,6 +429,7 @@ export class AutoMergeService {
 			isDraft          : Boolean(node.isDraft),
 			mergeable        : node.mergeable,
 			mergeStateStatus : node.mergeStateStatus,
+			reviewDecision   : node.reviewDecision ?? null,
 			headRefName      : node.headRefName,
 			headRefOid       : node.headRefOid,
 			baseRefName      : node.baseRefName,
@@ -559,6 +602,8 @@ export interface AutoMergeEntry {
 	mergedAt?: string;
 	mergeAttempts?: number;
 	mergeUuid?: string;
+	/** Merge once the checks pass without waiting for a review the branch rules require, using bypass permission. */
+	skipReview?: boolean;
 	/** What the restack needs, taken just before the merge request goes in. */
 	plan?: MergePlan;
 	/** What went wrong after the merge: a PR left unrebased, a worktree left alone. */
@@ -569,6 +614,15 @@ export interface AutoMergeStatus {
 	/** True when no PRism page has signed in since the server started, so nothing can merge. */
 	paused: boolean;
 	entries: AutoMergeEntry[];
+}
+
+export interface AutoMergePreview {
+	/** What it would wait for when armed as usual, or null when it would merge straight away. */
+	blocker: string | null;
+	/** The same, when armed not to wait for a required review. */
+	blockerSkippingReview: string | null;
+	/** True when the branch rules want a review it does not have yet. */
+	reviewRequired: boolean;
 }
 
 interface MergePlan {
@@ -584,6 +638,8 @@ interface PullRequestState {
 	isDraft: boolean;
 	mergeable: string;
 	mergeStateStatus: string;
+	/** APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED, or null when the branch rules ask for no review. */
+	reviewDecision: string | null;
 	headRefName: string;
 	headRefOid: string;
 	baseRefName: string;
