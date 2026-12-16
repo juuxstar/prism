@@ -617,7 +617,9 @@ const INDENT_SENSITIVE_FILE = /(?:\.(?:py|pyi|pyw|ya?ml|pug|jade|haml|slim|coffe
 /** Whitespace anywhere can change the output, so these are never skipped as whitespace-only. */
 const WHITESPACE_SENSITIVE_FILE = /\.(?:md|markdown|mdx|txt|rst|adoc|tsv|diff|patch|snap)$/i;
 /** Lines that could belong to an import declaration, including the names inside a multi-line `{ … }`. */
-const IMPORT_LIKE_LINE = /^\s*(?:import\b|\}?\s*from\s*['"]|(?:(?:type\s+)?[\w$]+(?:\s+as\s+[\w$]+)?\s*,?\s*)+\}?\s*$)/;
+// Names must be comma-separated. With both the comma and the spaces optional, a long word could be split into
+// names in exponentially many ways, and a line that did not match hung the page trying them all.
+const IMPORT_LIKE_LINE = /^\s*(?:import\b|\}?\s*from\s*['"]|(?:type\s+)?[\w$]+(?:\s+as\s+[\w$]+)?(?:\s*,\s*(?:type\s+)?[\w$]+(?:\s+as\s+[\w$]+)?)*\s*,?\s*\}?\s*$)/;
 const SCREEN_TOKEN     = /[\p{L}\p{N}_$]+|[^\s,()'"`;\\]/gu;
 const WORD_CHAR        = /[\p{L}\p{N}_$‌‍]/u;
 const WORD_RUN         = /[\p{L}\p{N}_$‌‍]+/uy;
