@@ -67,10 +67,10 @@
 								type="button"
 								class="pr-trivial-viewed-btn has-tooltip u-inline-flex u-items-center u-gap-1 u-cursor-pointer u-whitespace-nowrap u-relative"
 								:data-tooltip="trivialViewedBtnTooltip"
-								:disabled="markingTrivialViewed"
+								:disabled="markingTrivialViewed || scanningTrivialFiles || !trivialUnviewedFiles.length"
 								@click="openTrivialViewedConfirm"
 							>
-								Trivial&rarr;viewed ({{ trivialUnviewedFiles.length }})
+								Trivial&rarr;viewed ({{ scanningTrivialFiles ? '…' : trivialUnviewedFiles.length }})
 							</button>
 						</div>
 						<div class="pr-detail-header-right-end u-flex u-items-center u-gap-3">
@@ -268,7 +268,7 @@ type PrDetailTab = 'overview' | 'local-files' | 'pr-files';
 export default class PrDetailView extends Vue {
 
 	/** Line break matches prior `data-tooltip` &#10; for multi-line has-tooltip text. */
-	readonly trivialViewedBtnTooltip = 'Mark unviewed files whose changes are only whitespace, formatting or import statements as viewed on GitHub.\nConservative: any other change to a file keeps it for review.';
+	readonly trivialViewedBtnTooltip = 'Mark unviewed files whose changes are only whitespace, formatting or import statements as viewed on GitHub.\nConservative: any other change to a file keeps it for review. Greyed out when no unviewed file qualifies.';
 
 	@Prop({ required : true }) readonly owner!: string;
 	@Prop({ required : true }) readonly repo!: string;
@@ -304,6 +304,8 @@ export default class PrDetailView extends Vue {
 	titleEditOpen    = false;
 	/** Files whose changes `findTrivialFiles` found skippable, by path, for the current file list. */
 	trivialFiles: Record<string, TrivialReason> = {};
+	/** True while the current file list is being checked, so the button shows it is still counting. */
+	scanningTrivialFiles                        = false;
 	trivialViewedConfirmOpen                    = false;
 	trivialViewedConfirmError                   = '';
 	markingTrivialViewed                        = false;
@@ -521,7 +523,7 @@ export default class PrDetailView extends Vue {
 	}
 
 	get showMarkTrivialViewedButton(): boolean {
-		return Boolean(this.activeTab === 'pr-files' && this.prNodeId && this.trivialUnviewedFiles.length);
+		return Boolean(this.activeTab === 'pr-files' && this.prNodeId);
 	}
 
 	get localFilesEmptyMessage(): string {
@@ -1243,6 +1245,7 @@ export default class PrDetailView extends Vue {
 		const files               = this.files;
 		this._trivialScannedFiles = files;
 		this.trivialFiles         = {};
+		this.scanningTrivialFiles = true;
 		const found               = await findTrivialFiles(files, async file => {
 			const [ base, head ] = await Promise.all([
 				this.loadRenameCandidateContent(file.previous_filename || file.filename, 'base'),
@@ -1255,7 +1258,8 @@ export default class PrDetailView extends Vue {
 		});
 		// A newer file list started its own scan meanwhile; this result describes files no longer shown.
 		if (this._trivialScannedFiles === files) {
-			this.trivialFiles = found;
+			this.trivialFiles         = found;
+			this.scanningTrivialFiles = false;
 		}
 	}
 
