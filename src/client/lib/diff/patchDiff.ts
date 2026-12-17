@@ -1,7 +1,7 @@
-import type { PRFile }                 from '@/lib/api/githubClient';
-import type { SequenceEdit }           from '@/lib/diff/myers';
-import { diffSequences }               from '@/lib/diff/myers';
-import type { CommonBlock, PatchHunk } from '@/lib/diff/prDiffTypes';
+import type { PRFile }       from '@/lib/api/githubClient';
+import type { SequenceEdit } from '@/lib/diff/myers';
+import { diffSequences }     from '@/lib/diff/myers';
+import type { PatchHunk }    from '@/lib/diff/prDiffTypes';
 
 /** Lines of unchanged context either side of a change, matching what GitHub's own patches carry. */
 const PATCH_CONTEXT_LINES = 3;
@@ -106,82 +106,6 @@ export function parseHunks(patch: string): PatchHunk[] {
 		}
 	}
 	return hunks;
-}
-
-export function computeCommonBlocks(patch: string | undefined, baseLineCount: number, headLineCount: number): CommonBlock[] {
-	const blocks: CommonBlock[] = [];
-	if (!patch || baseLineCount === 0 || headLineCount === 0) {
-		if (baseLineCount > 0 && headLineCount > 0) {
-			blocks.push({ leftStart : 1, leftEnd : baseLineCount, rightStart : 1, rightEnd : headLineCount });
-		}
-		return blocks;
-	}
-
-	const hunks = parseHunks(patch);
-	if (!hunks.length) {
-		blocks.push({ leftStart : 1, leftEnd : baseLineCount, rightStart : 1, rightEnd : headLineCount });
-		return blocks;
-	}
-
-	let leftPos  = 1;
-	let rightPos = 1;
-
-	for (const hunk of hunks) {
-		if (leftPos < hunk.oldStart) {
-			const count = hunk.oldStart - leftPos;
-			blocks.push({
-				leftStart  : leftPos,
-				leftEnd    : leftPos + count - 1,
-				rightStart : rightPos,
-				rightEnd   : rightPos + count - 1,
-			});
-		}
-		leftPos  = hunk.oldStart;
-		rightPos = hunk.newStart;
-
-		let contextStart: { left: number; right: number } | null = null;
-
-		for (const line of hunk.lines) {
-			if (line.type === 'context') {
-				if (!contextStart) {
-					contextStart = { left : leftPos, right : rightPos };
-				}
-				leftPos++;
-				rightPos++;
-			}
-			else {
-				if (contextStart) {
-					blocks.push({
-						leftStart  : contextStart.left,
-						leftEnd    : leftPos - 1,
-						rightStart : contextStart.right,
-						rightEnd   : rightPos - 1,
-					});
-					contextStart = null;
-				}
-				if (line.type === 'del') {
-					leftPos++;
-				}
-				else {
-					rightPos++;
-				}
-			}
-		}
-		if (contextStart) {
-			blocks.push({
-				leftStart  : contextStart.left,
-				leftEnd    : leftPos - 1,
-				rightStart : contextStart.right,
-				rightEnd   : rightPos - 1,
-			});
-		}
-	}
-
-	if (leftPos <= baseLineCount && rightPos <= headLineCount) {
-		blocks.push({ leftStart : leftPos, leftEnd : baseLineCount, rightStart : rightPos, rightEnd : headLineCount });
-	}
-
-	return blocks;
 }
 
 export function parseChangedLines(patch: string | undefined): { deleted: Set<number>; added: Set<number> } {

@@ -256,11 +256,12 @@ import type { FileSearchMatch }               from '@/lib/diff/fileSearch';
 import {
 	clearSearchMatches, paintSearchMatches, scrollMatchIntoViewHorizontally, searchFileView, supportsSearchPainting
 } from '@/lib/diff/fileSearch';
-import { computeCommonBlocks }                           from '@/lib/diff/patchDiff';
-import type { CommentThread, DiffLine, ScrollSegment }   from '@/lib/diff/prDiffTypes';
-import { renderGithubMarkdown }                          from '@/lib/githubMarkdown';
+import type { LineAlignment }   from '@/lib/diff/lineMatcher';
+import { alignLines }           from '@/lib/diff/lineMatcher';
+import type { CommentThread, DiffLine, ScrollSegment }            from '@/lib/diff/prDiffTypes';
+import { renderGithubMarkdown } from '@/lib/githubMarkdown';
 import { base64ToDataUrl, isRenderableMediaPaths, mediaMimeType } from '@/lib/mediaFiles';
-import { prKey, reviewComments as reviewCommentRecords } from '@/lib/store/prStore';
+import { prKey, reviewComments as reviewCommentRecords }          from '@/lib/store/prStore';
 import { getDiffFontSize, getDiffTabSize, subscribeDiffSettings } from '@/lib/theme/diffSettings';
 
 import { Component, Prop, Vue, Watch } from 'vue-facing-decorator';
@@ -602,7 +603,7 @@ export default class PrFilesTab extends Vue {
 
 	get splitLines(): { left: DiffLine[]; right: DiffLine[] } {
 		const file = this.currentFile;
-		return !file ? { left : [], right : [] } : buildSplitLinesForFile(file, this.baseContent, this.headContent);
+		return !file ? { left : [], right : [] } : buildSplitLinesForFile(file, this.baseContent, this.headContent, this.lineAlignment);
 	}
 
 	get leftLines(): DiffLine[] {
@@ -688,14 +689,21 @@ export default class PrFilesTab extends Vue {
 		this.rightScrollTop   = right;
 	}
 
-	get commonBlocks() {
+	/**
+	 * Which lines of the two full files correspond, computed from the contents themselves rather than read
+	 * off the patch, so the highlights, connector ribbons and scroll sync can never disagree with the text
+	 * on screen even when the patch was taken against a slightly different base.
+	 */
+	get lineAlignment(): LineAlignment | null {
 		const file = this.currentFile;
-		if (!file || !this.hasFullContent || this.isAddedOrRemoved) {
-			return [];
+		if (!file || this.isAddedOrRemoved || this.contentEncoding !== 'text' || this.baseContent === null || this.headContent === null) {
+			return null;
 		}
-		const baseLineCount = this.baseContent?.split('\n').length ?? 0;
-		const headLineCount = this.headContent?.split('\n').length ?? 0;
-		return computeCommonBlocks(file.patch, baseLineCount, headLineCount);
+		return alignLines(this.baseContent.split('\n'), this.headContent.split('\n'));
+	}
+
+	get commonBlocks() {
+		return !this.hasFullContent || this.isAddedOrRemoved ? [] : this.lineAlignment?.commonBlocks ?? [];
 	}
 
 	scrollSegments(): ScrollSegment[] {

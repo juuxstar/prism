@@ -1,4 +1,5 @@
 import type { PRFile }                   from '@/lib/api/githubClient';
+import type { LineAlignment }            from '@/lib/diff/lineMatcher';
 import { parseChangedLines, parseHunks } from '@/lib/diff/patchDiff';
 import type { DiffLine }                 from '@/lib/diff/prDiffTypes';
 import { annotateLinePair }              from '@/lib/diff/wordDiff';
@@ -160,35 +161,49 @@ export function parsePatch(patch: string | undefined, file: PRFile | null): { le
 	return { left, right };
 }
 
-export function buildSplitLinesForFile(file: PRFile, baseContent: string | null, headContent: string | null): { left: DiffLine[]; right: DiffLine[] } {
+/**
+ * The two panes of the full-file split view. With an `alignment` of the two contents (see `alignLines`),
+ * what is marked changed and which changed lines get a word-level highlight come from it, so they always
+ * agree with the connector column and the scroll sync; without one they come from the patch.
+ */
+export function buildSplitLinesForFile(file: PRFile, baseContent: string | null, headContent: string | null, alignment: LineAlignment | null = null): { left: DiffLine[]; right: DiffLine[] } {
 	const isAddedOrRemoved = file.status === 'added' || file.status === 'removed';
+	const changed          = alignment ? { deleted : alignment.deleted, added : alignment.added } : parseChangedLines(file.patch);
 
 	let left: DiffLine[] = [];
 	if (baseContent !== null) {
 		const fn = file.previous_filename || file.filename;
-		if (file.status === 'removed') {
-			left = buildFullFileLines(baseContent, new Set(), 'del', true, fn);
-		}
-		else {
-			const { deleted } = parseChangedLines(file.patch);
-			left              = buildFullFileLines(baseContent, deleted, 'del', false, fn);
-		}
+		left     = file.status === 'removed'
+			? buildFullFileLines(baseContent, new Set(), 'del', true, fn)
+			: buildFullFileLines(baseContent, changed.deleted, 'del', false, fn);
 	}
 
 	let right: DiffLine[] = [];
 	if (headContent !== null) {
-		if (file.status === 'added') {
-			right = buildFullFileLines(headContent, new Set(), 'add', true, file.filename);
-		}
-		else {
-			const { added } = parseChangedLines(file.patch);
-			right           = buildFullFileLines(headContent, added, 'add', false, file.filename);
-		}
+		right = file.status === 'added'
+			? buildFullFileLines(headContent, new Set(), 'add', true, file.filename)
+			: buildFullFileLines(headContent, changed.added, 'add', false, file.filename);
 	}
 
 	if (!isAddedOrRemoved && left.length && right.length) {
-		applyWordDiffToFullContent(left, right, file.patch);
+		if (alignment) {
+			applyWordDiffToAlignedPairs(left, right, alignment);
+		}
+		else {
+			applyWordDiffToFullContent(left, right, file.patch);
+		}
 	}
 
 	return { left, right };
+}
+
+/** Word-level highlights for the changed lines the alignment paired up, on panes indexed by line number. */
+export function applyWordDiffToAlignedPairs(left: DiffLine[], right: DiffLine[], alignment: LineAlignment) {
+	for (const { oldLine, newLine } of alignment.changedPairs) {
+		const delLine = left[oldLine - 1];
+		const addLine = right[newLine - 1];
+		if (delLine?.type === 'del' && addLine?.type === 'add') {
+			annotateLinePair(delLine, addLine);
+		}
+	}
 }
