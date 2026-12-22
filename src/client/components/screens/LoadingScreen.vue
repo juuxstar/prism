@@ -1,45 +1,17 @@
 <template>
 	<section class="screen">
 		<div class="pr-columns dashboard-skeleton u-grid u-gap-4 u-py-4 u-px-6 u-m-auto u-w-full u-flex-1 u-min-h-0 u-content-stretch" aria-busy="true" aria-label="Loading pull requests">
-			<div class="pr-column pr-column-split">
-				<div class="pr-subcolumn dashboard-skeleton-other">
-					<div class="dashboard-skeleton-pane">
-						<skeleton-column-title title="Other PRs" />
-						<skeleton-pr-list :count="2" />
-					</div>
-				</div>
-				<div class="pr-subcolumn">
-					<div class="dashboard-skeleton-pane">
-						<skeleton-column-title title="Alpha Review" />
-						<skeleton-pr-list :count="3" />
-					</div>
-				</div>
-				<div class="pr-subcolumn">
-					<div class="dashboard-skeleton-pane">
-						<skeleton-column-title title="Beta Review" />
-						<skeleton-pr-list :count="2" />
-					</div>
-				</div>
+			<div class="pr-column">
+				<skeleton-column-title title="To Review" />
+				<skeleton-pr-list :count="4" />
 			</div>
 			<div class="pr-column">
-				<div class="dashboard-skeleton-pane dashboard-skeleton-pane-tall">
-					<skeleton-column-title title="Your Review" />
-					<skeleton-pr-list :count="4" />
-				</div>
+				<skeleton-column-title title="Reviewing" />
+				<skeleton-pr-list :count="2" />
 			</div>
-			<div class="pr-column pr-column-split">
-				<div class="pr-subcolumn">
-					<div class="dashboard-skeleton-pane">
-						<skeleton-column-title title="Waiting on Checks" />
-						<skeleton-pr-list :count="2" />
-					</div>
-				</div>
-				<div class="pr-subcolumn">
-					<div class="dashboard-skeleton-pane">
-						<skeleton-column-title title="Ready to Merge" />
-						<skeleton-pr-list :count="3" />
-					</div>
-				</div>
+			<div class="pr-column">
+				<skeleton-column-title title="Waiting on Checks" />
+				<skeleton-pr-list :count="3" />
 			</div>
 		</div>
 	</section>
@@ -85,18 +57,6 @@ export default class LoadingScreen extends Vue {}
 <style>
 .dashboard-skeleton {
 	pointer-events: none;
-}
-
-.dashboard-skeleton-pane {
-	min-height: 260px;
-}
-
-.dashboard-skeleton-pane-tall {
-	min-height: 520px;
-}
-
-.dashboard-skeleton-other {
-	min-height: 190px;
 }
 
 .dashboard-skeleton-list {

@@ -23,11 +23,6 @@
 			</div>
 			<div class="header-right-end u-flex u-items-center u-gap-3">
 				<pinned-pr-bar v-if="user" align="right" @open-pr="$emit('open-pr', $event)" />
-				<select class="repo-select u-fs-13 u-truncate" :value="selectedTeam" @change="onTeamChange">
-					<option value="alpha">Alpha Team</option>
-					<option value="beta">Beta Team</option>
-					<option value="gamma">Gamma Team</option>
-				</select>
 				<settings-popup v-if="user" :user="settingsUser" @logout="$emit('logout')" />
 			</div>
 		</div>
@@ -41,10 +36,10 @@ import SettingsPopup       from '@/components/pr/SettingsPopup.vue';
 
 import { Component, Prop, Vue } from 'vue-facing-decorator';
 
-/** Top navigation bar with repo/team selectors, type filters, pinned PRs, refresh, and user info. */
+/** Top navigation bar with repo selector, type filters, pinned PRs, refresh, and user info. */
 @Component({
 	components : { HeaderRefreshButton, PinnedPrBar, SettingsPopup },
-	emits      : [ 'set-type-filter', 'set-repo', 'set-team', 'refresh', 'logout', 'open-pr' ],
+	emits      : [ 'set-type-filter', 'set-repo', 'refresh', 'logout', 'open-pr' ],
 })
 export default class AppHeader extends Vue {
 
@@ -52,7 +47,6 @@ export default class AppHeader extends Vue {
 	@Prop({ required : true }) readonly repos!: string[];
 	@Prop({ required : true }) readonly currentRepo!: string;
 	@Prop({ required : true }) readonly currentTypeFilter!: string;
-	@Prop({ required : true }) readonly selectedTeam!: string;
 	@Prop({ required : true }) readonly refreshing!: boolean;
 	@Prop({ default : false }) readonly backgroundRefreshing!: boolean;
 	/** Board data counter — lets the pinned strip pick up check state the board already refreshed. */
@@ -69,10 +63,6 @@ export default class AppHeader extends Vue {
 
 	onRepoChange(e: Event) {
 		this.$emit('set-repo', (e.target as HTMLSelectElement).value);
-	}
-
-	onTeamChange(e: Event) {
-		this.$emit('set-team', (e.target as HTMLSelectElement).value);
 	}
 
 }

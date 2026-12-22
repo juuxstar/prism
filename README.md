@@ -8,12 +8,11 @@ kanban-style board, and reviews them in a side-by-side diff viewer backed by an 
 ### Dashboard
 
 - **GitHub Device Flow Authentication** — sign in via a one-time code, no callback URLs or client secrets
-- **Team-based PR Board** — Other PRs, Alpha Review, Beta Review, Your Review, Waiting on Checks, Ready to Merge and Drafts columns
-- **Team Filter** — switch between Alpha, Beta, and Gamma teams with persisted selection
+- **PR Board** — To Review, Reviewing and Waiting on Checks columns side by side, plus a Drafts view
 - **Rich PR Details** — labels with colors, CI check squares, Cursor bot comment indicators, size dots, conflict badges
-- **Drag-and-Drop** — reorder PRs within a section or move them between sections (auto-updates labels)
+- **Drag-and-Drop** — reorder PRs within a column or move them between columns, remembered in this browser; Waiting on Checks adds the "ready to merge" label on GitHub, and leaving it removes the label
 - **Create PR** — create new PRs from recent branches directly in the dashboard
-- **Checks Polling** — automatically monitors pending CI checks and moves PRs to "Ready to Merge" when they pass
+- **Checks Polling** — automatically monitors pending CI checks and updates the cards as they finish
 - **Pinned PRs** — keep the ones you are shepherding in the header, with their check state, from any screen
 - **Worktree Overview** — local checkouts with their branch, divergence from the remote, and staged/unstaged counts
 - **Agent Mirror** — a worktree's Agent tab follows the Claude Code sessions run in it, live and read-only
@@ -261,6 +260,8 @@ PRism/
         theme/                  Color scheme, syntax theme, and diff display settings
         icons.ts                SVG icon definitions
         githubMarkdown.ts       Markdown rendering via marked + DOMPurify
+        boardLayout.ts          Saved board arrangement
+        boardOrder.ts           Which column a PR is in, and how a drag reorders it
         pinnedPrs.ts            Pinned PR storage
         localViewedFiles.ts     Viewed-file state for the Local Files tab
         pendingReviewStorage.ts Unsubmitted review comments, keyed by head SHA
@@ -271,7 +272,7 @@ PRism/
           PrOverviewTab.vue     Checks, labels, comments, and local checkout actions
           PrFilesTab.vue        Diff viewer behind both the PR Files and Local Files tabs
         pr/
-          AppHeader.vue         Header with repo select, type filter, team select, user info
+          AppHeader.vue         Header with repo select, type filter, user info
           PrBoard.vue           Board layout, PR categorization, drag-and-drop, worktrees
           PrColumn.vue          Reusable column with drag-and-drop support
           PrItem.vue            Single PR card with labels, checks, stats

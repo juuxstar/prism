@@ -1,11 +1,12 @@
 <template>
-	<div class="u-flex u-flex-col u-flex-1 u-min-h-0">
+	<div ref="column" class="u-flex u-flex-col u-flex-1 u-min-h-0" @dragend="dropSlot = null" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
 		<div class="pr-column-header u-flex u-flex-row u-items-center u-gap-2 u-py-2-5 u-px-4">
 			<h2 class="pr-column-title u-m-0 u-fs-12 u-fw-600 u-text-secondary u-uppercase u-tracking-wide">{{ title }}</h2>
 			<span class="pr-count u-fs-11 u-fw-600">{{ prs.length }}</span>
 		</div>
-		<div ref="list" class="pr-list u-w-full" :class="{ 'drop-over' : dropOver }" @dragstart="onDragStart" @dragend="onDragEnd" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
-			<template v-for="block in blocks" :key="block.key">
+		<div ref="list" class="pr-list u-w-full u-flex-1" :class="{ 'drop-over' : dropSlot !== null }">
+			<template v-for="(block, slot) in blocks" :key="block.key">
+				<div v-if="dropSlot === slot" class="drop-indicator"></div>
 				<pr-item
 					v-if="!block.stack"
 					:pr="block.pr"
@@ -55,12 +56,14 @@
 					</template>
 				</div>
 			</template>
+			<div v-if="dropSlot === blocks.length" class="drop-indicator"></div>
 		</div>
 	</div>
 </template>
 
 <script lang="ts">
 import type { GitWorkspaceStatus } from '@/lib/api/gitCheckoutClient';
+import type { BoardColumn }        from '@/lib/boardOrder';
 import type { PrStack }            from '@/lib/prStacks';
 import { stackHover }              from '@/lib/prStacks';
 
@@ -73,13 +76,14 @@ export default class PrColumn extends Vue {
 	@Prop({ required : true }) readonly title!: string;
 	@Prop({ required : true }) readonly prs!: any[];
 	@Prop({ default : () => new Set<string>() }) readonly hiddenLabels!: Set<string>;
-	@Prop({ required : true }) readonly section!: string;
+	@Prop({ required : true }) readonly column!: BoardColumn;
 	@Prop({ required : true }) readonly showRepo!: boolean;
 	@Prop({ default : null }) readonly checkoutStatus!: GitWorkspaceStatus | null;
 	@Prop({ default : () => new Map() }) readonly stacks!: Map<number, PrStack>;
 	@Prop({ default : () => new Map() }) readonly stackLocations!: Map<number, string>;
 
-	dropOver = false;
+	/** Index of the block a drop would land above, or null while nothing is dragged over this column. */
+	dropSlot: number | null = null;
 
 	get ids(): Set<number> {
 		return new Set(this.prs.map(pr => pr.id));
@@ -105,11 +109,6 @@ export default class PrColumn extends Vue {
 			}
 		}
 		return blocks;
-	}
-
-	/** The PRs in the order the column shows them, which is what a drop position counts against. */
-	get shownPrs(): any[] {
-		return this.blocks.flatMap(block => !block.stack ? [ block.pr ] : block.stack.members.filter(member => this.ids.has(member.id)));
 	}
 
 	get hoveredStack(): string {
@@ -138,96 +137,37 @@ export default class PrColumn extends Vue {
 		card.classList.add('pr-item-flash');
 	}
 
-	get listEl(): HTMLElement {
-		return this.$refs.list as HTMLElement;
-	}
-
-	onDragStart(e: DragEvent) {
-		const item = (e.target as HTMLElement).closest('.pr-item');
-		if (item) {
-			item.classList.add('dragging');
-		}
-		document.querySelectorAll('.pr-list').forEach(el => el.classList.add('drop-target'));
-	}
-
-	onDragEnd(e: DragEvent) {
-		const item = (e.target as HTMLElement).closest('.pr-item');
-		if (item) {
-			item.classList.remove('dragging');
-		}
-		document.querySelectorAll('.pr-list').forEach(el => {
-			el.classList.remove('drop-target', 'drop-over');
-		});
-		document.querySelectorAll('.drop-indicator').forEach(el => el.remove());
-	}
-
 	onDragOver(e: DragEvent) {
 		e.preventDefault();
 		e.dataTransfer!.dropEffect = 'move';
-		this.dropOver              = true;
-		this.updateDropIndicator(e.clientY);
+		this.dropSlot              = this.slotAt(e.clientY);
 	}
 
 	onDragLeave(e: DragEvent) {
-		if (!this.listEl.contains(e.relatedTarget as Node)) {
-			this.dropOver = false;
-			this.removeIndicator();
+		if (!(this.$refs.column as HTMLElement).contains(e.relatedTarget as Node)) {
+			this.dropSlot = null;
 		}
 	}
 
+	/** Reports the drop as the PRs left below it, which stays true however the board stores its order. */
 	onDrop(e: DragEvent) {
 		e.preventDefault();
-		this.dropOver = false;
-		this.removeIndicator();
-		document.querySelectorAll('.pr-list').forEach(el => {
-			el.classList.remove('drop-target', 'drop-over');
+		this.dropSlot = null;
+		this.$emit('drop', {
+			prId      : e.dataTransfer!.getData('text/plain'),
+			column    : this.column,
+			following : this.blocks.slice(this.slotAt(e.clientY)).map(block => block.pr.id),
 		});
-		const prId    = e.dataTransfer!.getData('text/plain');
-		const dropIdx = this.toListIndex(this.getDropIndex(e.clientY), prId);
-		this.$emit('drop', { prId, section : this.section, dropIdx });
 	}
 
-	/**
-	 * Grouping stacks means the column shows its PRs in a different order from the list it was given, and the
-	 * board saves positions in the list's order. Translate a drop slot into the index of the same neighbour there.
-	 */
-	toListIndex(shownIdx: number, draggedId: string): number {
-		const list   = this.prs.filter(pr => String(pr.id) !== draggedId);
-		const shown  = this.shownPrs.filter(pr => String(pr.id) !== draggedId);
-		const before = shown[shownIdx];
-		return before ? list.indexOf(before) : list.length;
-	}
-
-	getDropIndex(y: number): number {
-		const items = [ ...this.listEl.querySelectorAll('.pr-item:not(.dragging)') ];
-		for (let i = 0; i < items.length; i++) {
-			const rect = items[i].getBoundingClientRect();
-			if (y < rect.top + rect.height / 2) {
-				return i;
-			}
-		}
-		return items.length;
-	}
-
-	updateDropIndicator(y: number) {
-		this.removeIndicator();
-		const list          = this.listEl;
-		const items         = [ ...list.querySelectorAll('.pr-item:not(.dragging)') ];
-		const indicator     = document.createElement('div');
-		indicator.className = 'drop-indicator';
-		const idx           = this.getDropIndex(y);
-		if (idx < items.length) {
-			items[idx].before(indicator);
-		}
-		else {
-			list.appendChild(indicator);
-		}
-	}
-
-	removeIndicator() {
-		if (this.listEl) {
-			this.listEl.querySelectorAll('.drop-indicator').forEach(el => el.remove());
-		}
+	/** Slots fall between blocks only: a stack keeps its merge order, so nothing can be dropped inside one. */
+	private slotAt(y: number): number {
+		const items = [ ...(this.$refs.list as HTMLElement).querySelectorAll(':scope > .pr-item-wrap, :scope > .pr-stack') ];
+		const slot  = items.findIndex(item => {
+			const rect = item.getBoundingClientRect();
+			return y < rect.top + rect.height / 2;
+		});
+		return slot === -1 ? items.length : slot;
 	}
 
 }
@@ -244,20 +184,11 @@ interface ColumnBlock {
 	padding: 0 12px;
 	min-height: 60px;
 
-	&.drop-target {
-		min-height: 60px;
-	}
-
 	&.drop-over {
 		background: var(--drop-target-bg);
 		border-radius: var(--radius-sm);
 		outline: 2px dashed var(--accent-blue);
 		outline-offset: -2px;
-	}
-
-	&.drop-loading {
-		opacity: 0.6;
-		pointer-events: none;
 	}
 }
 

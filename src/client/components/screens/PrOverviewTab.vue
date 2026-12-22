@@ -16,7 +16,7 @@
 								type="button"
 								class="pr-overview-action-btn pr-overview-action-approve u-inline-flex u-items-center u-gap-1 u-py-1-5 u-px-3 u-fs-13 u-fw-600 u-cursor-pointer u-whitespace-nowrap"
 								:disabled="approvingPr"
-								title="Approve, clear the α/β/γ review and changes requested labels, and add ready to merge"
+								title="Approve and add the ready to merge label"
 								@click="approvePr"
 							>
 								<span v-if="approvingPr" class="async-loader"></span>
@@ -641,6 +641,7 @@ import GitHubClient, { isPullRequestConflicted, stripCommentTypePrefix } from '@
 import {
 	armAutoMerge, type AutoMergeEntry, autoMergeEntryFor, type AutoMergePreview, isAutoMergeActive, previewAutoMerge, removeAutoMerge
 } from '@/lib/autoMerge';
+import { READY_TO_MERGE_LABEL } from '@/lib/boardOrder';
 import type { ClaudeNoteDraft } from '@/lib/claudeNotes';
 import type { CommentThread }   from '@/lib/diff/prDiffTypes';
 import { renderGithubMarkdown } from '@/lib/githubMarkdown';
@@ -653,12 +654,6 @@ import {
 import { formatDuration, timeAgo, toCursorFileHref } from '@/lib/utils';
 
 import { Component, Prop, Vue, Watch } from 'vue-facing-decorator';
-
-/** Review labels the Approve action clears, matching the board's `α/β/γ: review|changes requested` set. */
-const TEAM_REQUESTED_LABEL = /^\s*[\u03b1\u03b2\u03b3]\s*:\s*(?:review|changes)[\s-]+requested\s*$/i;
-
-/** Label the Approve action adds once the requested-review labels are gone. */
-const READY_TO_MERGE_LABEL = 'ready to merge';
 
 /** An Asana link in Markdown, stopping before the brackets, quotes or angle brackets that may wrap it. */
 const ASANA_URL = /https:\/\/app\.asana\.com\/[^\s)\]>"'<]+/;
@@ -1785,17 +1780,6 @@ export default class PrOverviewTab extends Vue {
 		const fullRepo      = `${this.owner}/${this.repo}`;
 		try {
 			await GitHubClient.submitReview(this.owner, this.repo, this.prNumber, this.headSha, [], 'APPROVE');
-			const labelsToRemove = ((this.pr.labels || []) as { name: string }[])
-				.filter(l => typeof l.name === 'string' && TEAM_REQUESTED_LABEL.test(l.name));
-			for (const l of labelsToRemove) {
-				try {
-					await GitHubClient.removeLabel(fullRepo, this.prNumber, l.name);
-					this.pr.labels = (this.pr.labels || []).filter((x: any) => x.name !== l.name);
-				}
-				catch (e: any) {
-					console.error('Failed to remove label after approve:', e);
-				}
-			}
 			const hasReadyToMergeLabel = (this.pr.labels || []).some(
 				(x: any) => typeof x.name === 'string' && x.name.toLowerCase() === READY_TO_MERGE_LABEL
 			);

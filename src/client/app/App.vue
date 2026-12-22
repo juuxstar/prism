@@ -4,12 +4,10 @@
 		:repos="repos"
 		:current-repo="currentRepo"
 		:current-type-filter="currentTypeFilter"
-		:selected-team="selectedTeam"
 		:refreshing="refreshing && refreshByUser"
 		:background-refreshing="backgroundRefreshing"
 		@set-type-filter="setTypeFilter"
 		@set-repo="setRepo"
-		@set-team="setTeam"
 		@refresh="handleRefresh()"
 		@logout="handleLogout"
 		@open-pr="openPrOverlay"
@@ -31,7 +29,6 @@
 		:all-prs="allPRs"
 		:current-type-filter="currentTypeFilter"
 		:current-repo="currentRepo"
-		:selected-team="selectedTeam"
 		:branches="branches"
 		:user="user"
 		:checkout-status="checkoutStatus"
@@ -106,7 +103,6 @@ export default class App extends Vue {
 	currentScreen                              = 'auth';
 	currentTypeFilter                          = 'ready';
 	currentRepo                                = localStorage.getItem('selectedRepo') || '';
-	selectedTeam                               = [ 'alpha', 'beta', 'gamma' ].includes(localStorage.getItem('selectedTeam')!) ? localStorage.getItem('selectedTeam')! : 'alpha';
 	allPRs: any[]                              = [];
 	accessibleRepos: AccessibleRepo[]          = [];
 	user: any                                  = null;
@@ -338,11 +334,6 @@ export default class App extends Vue {
 		}
 		// Another repo has other pull requests, so the board reloads them along with that repo's branches.
 		void this.handleRefresh(false);
-	}
-
-	setTeam(team: string) {
-		this.selectedTeam = team;
-		localStorage.setItem('selectedTeam', team);
 	}
 
 	// ── Auth: Device Flow ──────────────────────────────────
@@ -677,7 +668,7 @@ export default class App extends Vue {
 			return;
 		}
 		try {
-			await GitHubClient.createPR(this.currentRepo, branch, 'dev', title, [ 'α: review requested' ]);
+			await GitHubClient.createPR(this.currentRepo, branch, 'dev', title);
 			await this.handleRefresh(false);
 			this.fetchAndRenderBranches();
 		}
@@ -698,7 +689,9 @@ export default class App extends Vue {
 		}
 	}
 
+	/** A card changed labels, so the snapshot has to know or a reload would first paint it back where it was. */
 	handlePRsChanged() {
+		this.saveSnapshot();
 	}
 
 	openPrOverlay(pr: OverlayPr) {

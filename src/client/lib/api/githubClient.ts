@@ -1451,15 +1451,11 @@ class GitHubAPI {
 		}));
 	}
 
-	async createPR(repo: string, head: string, base: string, title: string, labels: string[] = []) {
-		const pr = await this.apiFetch(`/repos/${repo}/pulls`, {
+	async createPR(repo: string, head: string, base: string, title: string) {
+		return this.apiFetch(`/repos/${repo}/pulls`, {
 			method : 'POST',
 			body   : JSON.stringify({ title, head, base, draft : false }),
 		});
-		if (labels.length > 0) {
-			await this.addLabel(repo, pr.number, labels[0]);
-		}
-		return pr;
 	}
 
 	// ─── Review Comments ───────────────────────────────────

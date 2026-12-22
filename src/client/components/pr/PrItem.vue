@@ -8,6 +8,7 @@
 		<span v-if="stack && grouped" class="pr-stack-dot" aria-hidden="true"></span>
 		<a
 			class="pr-item u-flex u-gap-3-5"
+			:class="{ dragging }"
 			:href="detailUrl"
 			:aria-label="'Open pull request #' + pr.number"
 			:data-pr-id="pr.id"
@@ -17,6 +18,7 @@
 			@click="onRowClick"
 			@auxclick="onRowAuxClick"
 			@dragstart="onDragStart"
+			@dragend="dragging = false"
 		>
 			<div class="pr-number-col u-flex u-flex-col u-items-center u-flex-shrink-0 u-gap-1 u-pt-0-5">
 				<span class="pr-number u-fs-13 u-fw-600 u-text-tertiary u-leading-1-4 u-whitespace-nowrap">#{{ pr.number }}</span>
@@ -149,6 +151,8 @@ export default class PrItem extends Vue {
 	@Prop({ type : Boolean, default : false }) readonly grouped!: boolean;
 
 	readonly timeAgo = timeAgo;
+
+	dragging = false;
 
 	get stackPosition(): number {
 		return this.stack ? this.stack.members.findIndex(member => member.id === this.pr.id) + 1 : 0;
@@ -334,6 +338,7 @@ export default class PrItem extends Vue {
 	}
 
 	onDragStart(e: DragEvent) {
+		this.dragging                 = true;
 		e.dataTransfer!.effectAllowed = 'move';
 		e.dataTransfer!.setData('text/plain', String(this.pr.id));
 	}
