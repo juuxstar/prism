@@ -571,6 +571,33 @@ mark.wd-add {
 	margin-bottom: 0;
 }
 
+/*
+ * A list is one block per bullet. Spacing comes from the block's padding rather than the list's own margins, so
+ * that neighbouring bullets sit as close as in one list and a tinted bullet is tinted evenly.
+ */
+.pr-md-block-item {
+	--item-spacing: 2px;
+
+	padding-top: var(--item-spacing);
+	padding-bottom: var(--item-spacing);
+
+	.pr-md-block-lines {
+		top: calc(var(--item-spacing) + 2px);
+	}
+
+	.pr-md-block-body :is(ul, ol, li, li > :last-child) {
+		margin-bottom: 0;
+	}
+}
+
+.pr-md-block-item-loose {
+	--item-spacing: 6px;
+}
+
+.pr-md-li-continued {
+	list-style: none;
+}
+
 .pr-md-diff-panel-left .pr-md-block-changed,
 .pr-md-diff-panel-left .pr-md-block-removed,
 .pr-md-stack-del .pr-md-block-removed {
@@ -590,6 +617,25 @@ mark.wd-add {
 .pr-md-diff-panel-right .pr-md-block-added {
 	border-left-style: solid;
 	border-left-width: 5px;
+}
+
+/* An edited table is tinted by row. The header cells have a background of their own, so the tint goes on cells. */
+.pr-md-block-body tr:is(.pr-md-tr-changed, .pr-md-tr-removed, .pr-md-tr-added) > :is(th, td) {
+	background: var(--row-tint);
+
+	&:first-child {
+		box-shadow: inset 3px 0 var(--row-accent);
+	}
+}
+
+.pr-md-diff-panel-left tr {
+	--row-tint: var(--diff-del-bg);
+	--row-accent: var(--accent-red);
+}
+
+.pr-md-diff-panel-right tr {
+	--row-tint: var(--diff-add-bg);
+	--row-accent: var(--accent-green);
 }
 
 /* Find-in-file: painted through the CSS Custom Highlight API, so the syntax-highlighted DOM is never touched. */

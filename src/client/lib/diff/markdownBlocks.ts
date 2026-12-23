@@ -4,16 +4,19 @@
  * The line diff cannot describe rendered output: one source line is not one rendered line, and a reflowed
  * paragraph reads as a change even though it renders identically. So the two sides are split into their
  * top-level markdown blocks, rendered, and then diffed on the rendered HTML — which makes "same" mean
- * "looks the same". Blocks that pair up get the existing word-level highlighting applied to their prose.
+ * "looks the same". A list is split further, into its bullets at every depth, so that editing one bullet
+ * marks that bullet and not the whole list. A table stays one block, because its rows share column widths, but
+ * an edited one is diffed again row by row. Blocks that pair up get the existing word-level highlighting applied to their prose.
  */
 
+import { pairChangedLines }     from '@/lib/diff/lineMatcher';
 import { diffSequences }        from '@/lib/diff/myers';
 import type { CharRange }       from '@/lib/diff/wordDiff';
 import { applyHighlightMarks, computeInlineHighlights } from '@/lib/diff/wordDiff';
 import { sanitizeMarkdownHtml } from '@/lib/githubMarkdown';
 
-import type { Links, Token } from 'marked';
-import { marked }            from 'marked';
+import type { Token, Tokens } from 'marked';
+import { marked }             from 'marked';
 
 /** Tokens that carry source lines but render to nothing, so they anchor lines without becoming blocks. */
 const INVISIBLE_TOKEN_TYPES = new Set([ 'space', 'def' ]);
@@ -24,6 +27,9 @@ const INVISIBLE_TOKEN_TYPES = new Set([ 'space', 'def' ]);
  * against each other produces noise, so they are reported as a separate removal and addition instead.
  */
 const MAX_PAIRED_CHANGE_RATIO = 0.7;
+
+/** One rendered table row. Only matched against tables with no other table inside. */
+const TABLE_ROW = /<tr>[\s\S]*?<\/tr>/g;
 
 /** Elements that drop whitespace at their edges when laid out, unlike inline elements. */
 const BLOCK_TAGS = '(?:p|div|h[1-6]|ul|ol|li|dl|dt|dd|table|thead|tbody|tr|th|td|blockquote|hr)';
@@ -38,7 +44,7 @@ const NAMED_ENTITY_CHARS: Record<string, string> = {
 };
 
 /**
- * Splits markdown into its top-level blocks, each carrying its sanitized HTML and the source lines it
+ * Splits markdown into its top-level blocks and, within lists, its bullets, each carrying its sanitized HTML and the source lines it
  * came from. `marked` guarantees the tokens' `raw` strings rejoin into the exact source, so counting
  * newlines across them places every block back on a source line.
  */
@@ -58,11 +64,22 @@ export function buildMarkdownBlocks(source: string): MarkdownBlock[] {
 		if (INVISIBLE_TOKEN_TYPES.has(token.type)) {
 			continue;
 		}
-		const html = renderToken(token, tokens.links);
+		if (token.type === 'list') {
+			pushListBlocks(blocks, token as Tokens.List, srcStart, []);
+			continue;
+		}
+		const html = renderTokens([ token ]);
 		if (!html.trim()) {
 			continue;
 		}
-		blocks.push({ srcStart, srcEnd, html, text : htmlPlainText(html) });
+		blocks.push({
+			srcStart,
+			srcEnd,
+			html,
+			text    : htmlPlainText(html),
+			key     : blockKey(html),
+			isTable : token.type === 'table' && html.split('<table').length === 2,
+		});
 	}
 
 	return blocks;
@@ -75,14 +92,21 @@ export function buildMarkdownBlocks(source: string): MarkdownBlock[] {
 export function diffMarkdownBlocks(leftSource: string | null, rightSource: string | null): MarkdownBlockPair[] {
 	const left  = leftSource == null ? [] : buildMarkdownBlocks(leftSource);
 	const right = rightSource == null ? [] : buildMarkdownBlocks(rightSource);
-	const edits = diffSequences(left.map(blockKey), right.map(blockKey));
+	return pairBlocks(left, right);
+}
+
+/** Aligns two sequences of blocks: unchanged ones by key, then the runs between them by likeness. */
+function pairBlocks(left: MarkdownBlock[], right: MarkdownBlock[]): MarkdownBlockPair[] {
+	const edits = diffSequences(left.map(block => block.key), right.map(block => block.key));
 
 	const pairs: MarkdownBlockPair[] = [];
 	let i = 0;
 
 	while (i < edits.length) {
 		if (edits[i].type === 'keep') {
-			pairs.push({ kind : 'same', left : left[edits[i].oldIdx!], right : right[edits[i].newIdx!] });
+			const l = left[edits[i].oldIdx!];
+			const r = right[edits[i].newIdx!];
+			pairs.push({ kind : listRestarted(l, r) ? 'changed' : 'same', left : l, right : r });
 			i++;
 			continue;
 		}
@@ -100,19 +124,127 @@ export function diffMarkdownBlocks(leftSource: string | null, rightSource: strin
 			}
 		}
 
-		const candidates = Math.min(removed.length, added.length);
-		for (let p = 0; p < candidates; p++) {
-			pairs.push(...pairChangedBlocks(removed[p], added[p]));
+		pairs.push(...pairChangeRun(removed, added));
+	}
+
+	return pairs;
+}
+
+/**
+ * Lines up one change run. Blocks whose text is alike pair first, so a bullet inserted above an edited one
+ * does not shift the edit onto the wrong neighbour. What is left between those pairs goes by position, which
+ * covers blocks with little or no text to compare, such as an image whose source changed.
+ */
+function pairChangeRun(removed: MarkdownBlock[], added: MarkdownBlock[]): MarkdownBlockPair[] {
+	const pairs: MarkdownBlockPair[] = [];
+	const alike                      = pairChangedLines(removed.map(block => block.text), added.map(block => block.text));
+	let r                            = 0;
+	let a                            = 0;
+
+	for (const [ rEnd, aEnd ] of [ ...alike, [ removed.length, added.length ] ]) {
+		while (r < rEnd && a < aEnd) {
+			pairs.push(...pairChangedBlocks(removed[r++], added[a++]));
 		}
-		for (let p = candidates; p < removed.length; p++) {
-			pairs.push({ kind : 'removed', left : removed[p], right : null });
+		while (r < rEnd) {
+			pairs.push({ kind : 'removed', left : removed[r++], right : null });
 		}
-		for (let p = candidates; p < added.length; p++) {
-			pairs.push({ kind : 'added', left : null, right : added[p] });
+		while (a < aEnd) {
+			pairs.push({ kind : 'added', left : null, right : added[a++] });
+		}
+		if (rEnd < removed.length && aEnd < added.length) {
+			pairs.push(...pairChangedBlocks(removed[r++], added[a++]));
 		}
 	}
 
 	return pairs;
+}
+
+/**
+ * Appends one block per bullet of a list, descending into nested lists so that a parent bullet and its
+ * children are compared separately. Text that follows a nested list inside a bullet is a block of its own.
+ *
+ * `ancestors` is the chain of bullets the list sits in.
+ */
+function pushListBlocks(blocks: MarkdownBlock[], list: Tokens.List, firstLine: number, ancestors: ListLevel[]): void {
+	let itemLine = firstLine;
+
+	list.items.forEach((item, index) => {
+		const number           = list.ordered ? Number(list.start || 0) + index : null;
+		const level: ListLevel = { number, markerDrawn : false };
+		const path             = [ ...ancestors, level ];
+		// Raw HTML can open an element around a nested list and close it after, so such a bullet stays whole.
+		const splittable = !item.tokens.some(token => token.type === 'html');
+
+		let line             = itemLine;
+		let runStart         = line;
+		let runEnd           = line;
+		let content: Token[] = [];
+
+		const flush = () => {
+			if (!content.length) {
+				return;
+			}
+			const block = buildListBlock(content, path, item.loose, runStart, runEnd);
+			if (number != null && index === 0 && !level.markerDrawn) {
+				block.listStart = number;
+			}
+			blocks.push(block);
+			path.forEach(entry => {
+				entry.markerDrawn = true;
+			});
+			content = [];
+		};
+
+		for (const token of item.tokens) {
+			if (token.type === 'list' && splittable) {
+				flush();
+				pushListBlocks(blocks, token as Tokens.List, line, path);
+			}
+			else if (!INVISIBLE_TOKEN_TYPES.has(token.type)) {
+				if (!content.length) {
+					runStart = line;
+				}
+				content.push(token);
+				runEnd = line + countNewlines(token.raw.replace(/\n+$/, ''));
+			}
+			line += countNewlines(token.raw);
+		}
+		flush();
+
+		// A bullet with nothing in it still draws its marker.
+		if (!level.markerDrawn) {
+			blocks.push(buildListBlock([], path, item.loose, itemLine, itemLine));
+		}
+		itemLine += countNewlines(item.raw);
+	});
+}
+
+/**
+ * One bullet's own content, wrapped in the lists it is nested in so that it keeps its indentation and marker.
+ * A level whose marker an earlier block already drew is wrapped without one.
+ */
+function buildListBlock(content: Token[], path: ListLevel[], loose: boolean, srcStart: number, srcEnd: number): MarkdownBlock {
+	const inner = renderTokens(content).trim();
+	const open  = path.map(({ number, markerDrawn }) =>
+		(number == null ? '<ul>' : `<ol start="${number}">`) + (markerDrawn ? '<li class="pr-md-li-continued">' : '<li>')).join('');
+	const close = path.map(level => `</li></${listTag(level)}>`).reverse().join('');
+	const html  = open + inner + close;
+
+	// The key leaves out what a neighbouring edit can change: the number of an ordered bullet, and the paragraph
+	// that `marked` puts around every bullet's text once any two bullets have a blank line between them.
+	const markers = path.map(level => (level.markerDrawn ? '-' : listTag(level))).join(' ');
+	const key     = `${markers}|${blockKey(inner.replace(/^<p>([\s\S]*?)<\/p>\s*/, '$1'))}`;
+
+	return { srcStart, srcEnd, html, text : htmlPlainText(html), key, listItem : loose ? 'loose' : 'tight' };
+}
+
+function listTag(level: ListLevel): string {
+	return level.number == null ? 'ul' : 'ol';
+}
+
+/** Whether the same bullet opens an ordered list on both sides but the list now counts from another number. */
+function listRestarted(left: MarkdownBlock, right: MarkdownBlock): boolean {
+	return left.listStart != null && right.listStart != null && left.listStart !== right.listStart;
 }
 
 /**
@@ -128,11 +260,52 @@ function pairChangedBlocks(left: MarkdownBlock, right: MarkdownBlock): MarkdownB
 		return [ { kind : 'removed', left, right : null }, { kind : 'added', left : null, right } ];
 	}
 
-	return [ {
+	return [ left.isTable && right.isTable ? diffTables(left, right) : highlightPair(left, right, oldRanges, newRanges) ];
+}
+
+function highlightPair(left: MarkdownBlock, right: MarkdownBlock, oldRanges: CharRange[], newRanges: CharRange[]): MarkdownBlockPair {
+	return {
 		kind  : 'changed',
 		left  : { ...left, html : applyHighlightMarks(left.html, left.text, oldRanges, 'wd-del') },
 		right : { ...right, html : applyHighlightMarks(right.html, right.text, newRanges, 'wd-add') },
-	} ];
+	};
+}
+
+/** Diffs two versions of a table row by row, marking the changed rows inside each side's table. */
+function diffTables(left: MarkdownBlock, right: MarkdownBlock): MarkdownBlockPair {
+	const [ leftHeader, ...leftBody ]   = tableRows(left);
+	const [ rightHeader, ...rightBody ] = tableRows(right);
+
+	// The headers always correspond, however little they have in common.
+	const { oldRanges, newRanges }  = computeInlineHighlights(leftHeader.text, rightHeader.text);
+	const header: MarkdownBlockPair = leftHeader.key === rightHeader.key
+		? { kind : 'same', left : leftHeader, right : rightHeader }
+		: highlightPair(leftHeader, rightHeader, oldRanges, newRanges);
+	const rows = [ header, ...pairBlocks(leftBody, rightBody) ];
+
+	return {
+		kind  : 'changed',
+		left  : { ...left, html : withMarkedRows(left.html, rows, 'left') },
+		right : { ...right, html : withMarkedRows(right.html, rows, 'right') },
+		rows,
+	};
+}
+
+/** A table's rows as blocks, header first. In the source, the delimiter line sits between header and body. */
+function tableRows(table: MarkdownBlock): MarkdownBlock[] {
+	return (table.html.match(TABLE_ROW) ?? []).map((html, index) => {
+		const line = table.srcStart + (index === 0 ? 0 : index + 1);
+		return { srcStart : line, srcEnd : line, html, text : htmlPlainText(html), key : blockKey(html) };
+	});
+}
+
+function withMarkedRows(tableHtml: string, rows: MarkdownBlockPair[], side: 'left' | 'right'): string {
+	const markedRows = rows.flatMap(row => {
+		const html = row[side]?.html;
+		return html == null ? [] : [ row.kind === 'same' ? html : html.replace('<tr>', `<tr class="pr-md-tr-${row.kind}">`) ];
+	});
+	let next = 0;
+	return tableHtml.replace(TABLE_ROW, () => markedRows[next++]);
 }
 
 /**
@@ -143,22 +316,20 @@ function pairChangedBlocks(left: MarkdownBlock, right: MarkdownBlock): MarkdownB
  *
  * A block holding preformatted text is compared verbatim, since there whitespace is what the reader sees.
  */
-function blockKey(block: MarkdownBlock): string {
-	if (block.html.includes('<pre')) {
-		return block.html;
+function blockKey(html: string): string {
+	if (html.includes('<pre')) {
+		return html;
 	}
-	return block.html
+	return html
 		.replace(/\s+/g, ' ')
 		.replace(new RegExp(`(<${BLOCK_TAGS}[^>]*>) `, 'g'), '$1')
 		.replace(new RegExp(` (</${BLOCK_TAGS}>)`, 'g'), '$1')
 		.trim();
 }
 
-/** Renders one already-lexed block, passing the document's link map so reference-style links resolve. */
-function renderToken(token: Token, links: Links): string {
-	const single = [ token ] as Token[] & { links: Links };
-	single.links = links;
-	return sanitizeMarkdownHtml(marked.parser(single));
+/** Renders already-lexed blocks. Lexing has resolved reference-style links by this point. */
+function renderTokens(tokens: Token[]): string {
+	return sanitizeMarkdownHtml(marked.parser(tokens));
 }
 
 /**
@@ -166,7 +337,7 @@ function renderToken(token: Token, links: Links): string {
  * land its marks on the right characters. That routine counts one entity as one text position, so each
  * entity here has to become exactly one character too.
  *
- * Note the text of a multi-element block (a list, a table) runs together with no separator, because any
+ * Note the text of a multi-element block (a table, a blockquote) runs together with no separator, because any
  * separator would be a character the HTML has no text position for. Words either side of an internal
  * element boundary therefore read as one token to the word diff.
  */
@@ -239,10 +410,28 @@ export interface MarkdownBlock {
 	html: string;
 	/** The block's visible text, aligned to `html` for word-level highlighting. */
 	text: string;
+	/** What the diff compares: two blocks with the same key look the same. */
+	key: string;
+	/** Set on a bullet: whether its list is spaced out as paragraphs or packed tight. */
+	listItem?: 'loose' | 'tight';
+	/** The number an ordered list counts from, on the bullet that opens it. */
+	listStart?: number;
+	/** Whether this is a table whose rows can be told apart, and so diffed one by one. */
+	isTable?: boolean;
 }
 
 export interface MarkdownBlockPair {
 	kind: 'same' | 'changed' | 'added' | 'removed';
 	left: MarkdownBlock | null;
 	right: MarkdownBlock | null;
+	/** For an edited table, its rows in display order. The table is then marked by row and not as a whole. */
+	rows?: MarkdownBlockPair[];
+}
+
+/** One list a bullet is nested in. */
+interface ListLevel {
+	/** The bullet's number at this level, or null in an unordered list. */
+	number: number | null;
+	/** Whether an earlier block already drew this level's marker. */
+	markerDrawn: boolean;
 }

@@ -1,7 +1,7 @@
 <template>
 	<div v-if="single" class="pr-md-diff-single u-flex-1 u-min-w-0">
 		<div class="pr-md-stack" :class="'pr-md-stack-' + singleKind">
-			<div v-for="row in singleRows" :key="row.key" class="pr-md-block" :class="'pr-md-block-' + row.kind">
+			<div v-for="row in singleRows" :key="row.key" class="pr-md-block" :class="row.classes">
 				<span class="pr-md-block-lines u-fs-11 u-font-mono">{{ row.lines }}</span>
 				<div class="markdown-body pr-md-block-body" v-html="row.html"></div>
 			</div>
@@ -11,7 +11,7 @@
 	<div v-else class="pr-md-diff-split u-flex-1 u-min-h-0" @wheel.prevent="onWheel">
 		<div class="pr-diff-panel pr-md-diff-panel pr-md-diff-panel-left u-flex-grow-1 u-min-w-0" ref="leftPanel">
 			<div class="pr-md-stack" ref="leftStack" :style="{ transform : `translateY(-${leftScrollTop}px)` }">
-				<div v-for="row in leftRows" :key="row.key" class="pr-md-block" :class="'pr-md-block-' + row.kind">
+				<div v-for="row in leftRows" :key="row.key" class="pr-md-block" :class="row.classes">
 					<span class="pr-md-block-lines u-fs-11 u-font-mono">{{ row.lines }}</span>
 					<div class="markdown-body pr-md-block-body" v-html="row.html"></div>
 				</div>
@@ -26,7 +26,7 @@
 
 		<div class="pr-diff-panel pr-md-diff-panel pr-md-diff-panel-right u-flex-grow-1 u-min-w-0" ref="rightPanel">
 			<div class="pr-md-stack" ref="rightStack" :style="{ transform : `translateY(-${rightScrollTop}px)` }">
-				<div v-for="row in rightRows" :key="row.key" class="pr-md-block" :class="'pr-md-block-' + row.kind">
+				<div v-for="row in rightRows" :key="row.key" class="pr-md-block" :class="row.classes">
 					<span class="pr-md-block-lines u-fs-11 u-font-mono">{{ row.lines }}</span>
 					<div class="markdown-body pr-md-block-body" v-html="row.html"></div>
 				</div>
@@ -84,12 +84,12 @@ export default class PrMarkdownDiff extends Vue {
 	/** Head-side markdown source; null for a removed file. */
 	@Prop({ default : null }) readonly rightSource!: string | null;
 
-	leftScrollTop               = 0;
-	rightScrollTop              = 0;
-	virtualScrollTop            = 0;
-	viewportHeight              = 0;
-	lineHeight                  = FALLBACK_LINE_HEIGHT;
-	measuredRows: MeasuredRow[] = [];
+	leftScrollTop                  = 0;
+	rightScrollTop                 = 0;
+	virtualScrollTop               = 0;
+	viewportHeight                 = 0;
+	lineHeight                     = FALLBACK_LINE_HEIGHT;
+	measuredRows: MeasuredRegion[] = [];
 
 	private _resizeObserver: ResizeObserver | null = null;
 	private _windowResize                          = () => this.remeasure();
@@ -115,16 +115,16 @@ export default class PrMarkdownDiff extends Vue {
 		const kind = this.singleKind === 'del' ? 'removed' : 'added';
 		return this.pairs.flatMap((pair, index) => {
 			const block = pair.left ?? pair.right;
-			return block ? [ buildRow(block, kind, index) ] : [];
+			return block ? [ buildRow(block, { ...pair, kind }, index) ] : [];
 		});
 	}
 
 	get leftRows(): MarkdownRow[] {
-		return this.pairs.flatMap((pair, index) => (pair.left ? [ buildRow(pair.left, pair.kind, index) ] : []));
+		return this.pairs.flatMap((pair, index) => (pair.left ? [ buildRow(pair.left, pair, index) ] : []));
 	}
 
 	get rightRows(): MarkdownRow[] {
-		return this.pairs.flatMap((pair, index) => (pair.right ? [ buildRow(pair.right, pair.kind, index) ] : []));
+		return this.pairs.flatMap((pair, index) => (pair.right ? [ buildRow(pair.right, pair, index) ] : []));
 	}
 
 	get geometry(): { segments: ScrollSegment[]; ribbons: PixelBlock[] } {
@@ -156,14 +156,13 @@ export default class PrMarkdownDiff extends Vue {
 		}
 		const slice = Math.max(MINIMAP_SLICE_HEIGHT, total / MINIMAP_MAX_SLICES);
 
-		this.pairs.forEach((pair, index) => {
-			const row   = this.measuredRows[index];
-			const count = Math.max(1, Math.round(Math.max(row?.leftHeight ?? 0, row?.rightHeight ?? 0) / slice));
+		for (const { leftHeight, rightHeight, kind } of this.measuredRows) {
+			const count = Math.max(1, Math.round(Math.max(leftHeight, rightHeight) / slice));
 			for (let i = 0; i < count; i++) {
-				left.push(minimapLine(pair.left != null && pair.kind !== 'same' ? 'del' : 'context'));
-				right.push(minimapLine(pair.right != null && pair.kind !== 'same' ? 'add' : 'context'));
+				left.push(minimapLine(kind === 'changed' || kind === 'removed' ? 'del' : 'context'));
+				right.push(minimapLine(kind === 'changed' || kind === 'added' ? 'add' : 'context'));
 			}
-		});
+		}
 
 		return { left, right };
 	}
@@ -217,21 +216,23 @@ export default class PrMarkdownDiff extends Vue {
 		if (this.single) {
 			return;
 		}
-		const leftHeights  = blockHeights(this.$refs.leftStack as HTMLElement | undefined);
-		const rightHeights = blockHeights(this.$refs.rightStack as HTMLElement | undefined);
+		const leftBlocks  = this.$refs.leftStack ? Array.from((this.$refs.leftStack as HTMLElement).children) : [];
+		const rightBlocks = this.$refs.rightStack ? Array.from((this.$refs.rightStack as HTMLElement).children) : [];
+		let l             = 0;
+		let r             = 0;
 
-		const rows: MeasuredRow[] = this.pairs.map(pair => ({
-			leftHeight  : 0,
-			rightHeight : 0,
-			linked      : pair.left != null && pair.right != null,
-		}));
-		this.leftRows.forEach((row, i) => {
-			rows[row.pairIndex].leftHeight = leftHeights[i] ?? 0;
+		// An edited table contributes a region per row, so that its rows line up and mark the minimap one by one.
+		this.measuredRows = this.pairs.flatMap(pair => {
+			const regions      = pair.rows ?? [ pair ];
+			const leftHeights  = pair.left ? regionHeights(leftBlocks[l++], regions.map(region => region.left != null)) : [];
+			const rightHeights = pair.right ? regionHeights(rightBlocks[r++], regions.map(region => region.right != null)) : [];
+			return regions.map((region, i) => ({
+				leftHeight  : leftHeights[i] ?? 0,
+				rightHeight : rightHeights[i] ?? 0,
+				linked      : region.left != null && region.right != null,
+				kind        : region.kind,
+			}));
 		});
-		this.rightRows.forEach((row, i) => {
-			rows[row.pairIndex].rightHeight = rightHeights[i] ?? 0;
-		});
-		this.measuredRows = rows;
 
 		this.viewportHeight = (this.$refs.connectorCol as HTMLElement | undefined)?.clientHeight
 			?? (this.$refs.leftPanel as HTMLElement | undefined)?.clientHeight
@@ -316,18 +317,36 @@ export default class PrMarkdownDiff extends Vue {
 
 }
 
-function buildRow(block: MarkdownBlock, kind: MarkdownBlockPair['kind'], pairIndex: number): MarkdownRow {
+function buildRow(block: MarkdownBlock, pair: MarkdownBlockPair, pairIndex: number): MarkdownRow {
 	return {
-		key   : `${pairIndex}:${block.srcStart}`,
-		kind,
-		html  : block.html,
-		lines : block.srcStart === block.srcEnd ? String(block.srcStart) : `${block.srcStart}–${block.srcEnd}`,
-		pairIndex,
+		key     : `${pairIndex}:${block.srcStart}`,
+		classes : [ ...(pair.rows ? [] : [ `pr-md-block-${pair.kind}` ]), ...(block.listItem ? [ 'pr-md-block-item', `pr-md-block-item-${block.listItem}` ] : []) ],
+		html    : block.html,
+		lines   : block.srcStart === block.srcEnd ? String(block.srcStart) : `${block.srcStart}–${block.srcEnd}`,
 	};
 }
 
-function blockHeights(stack: HTMLElement | undefined): number[] {
-	return !stack ? [] : Array.from(stack.children).map(child => (child as HTMLElement).getBoundingClientRect().height);
+/**
+ * Splits a block's height over the regions it holds: all of it for an ordinary block, or one share per row for
+ * an edited table. `present` says which regions exist on this side; the rest get no height. The space around
+ * the table goes to its first and last rows.
+ */
+function regionHeights(block: Element | undefined, present: boolean[]): number[] {
+	if (!block) {
+		return [];
+	}
+	const box    = block.getBoundingClientRect();
+	const rows   = present.length > 1 ? Array.from(block.querySelectorAll('tr')) : [];
+	const cuts   = [ box.top, ...rows.slice(1).map(row => row.getBoundingClientRect().top), box.bottom ];
+	let position = 0;
+
+	return present.map(isPresent => {
+		if (!isPresent) {
+			return 0;
+		}
+		position++;
+		return cuts[position] - cuts[position - 1];
+	});
 }
 
 function measuredLineHeight(stack: HTMLElement | undefined): number {
@@ -343,13 +362,15 @@ function minimapLine(type: DiffLine['type']): DiffLine {
 	return { num : null, content : '', type };
 }
 
+interface MeasuredRegion extends MeasuredRow {
+	kind: MarkdownBlockPair['kind'];
+}
+
 interface MarkdownRow {
 	key: string;
-	kind: MarkdownBlockPair['kind'];
+	classes: string[];
 	html: string;
 	/** Source line or line range this block came from. */
 	lines: string;
-	/** Index of the pair this block belongs to, so measured heights land on the right row. */
-	pairIndex: number;
 }
 </script>
