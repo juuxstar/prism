@@ -1,18 +1,22 @@
 import type { StackLayer, StackLayerCommit } from '@/lib/api/gitCheckoutClient';
+import type { ReviewProgress }               from '@/lib/reviewProgress';
+import { countViewed }                       from '@/lib/reviewProgress';
 import type { BlobTarget }                   from '@/lib/store/blobCache';
 import { clearBlobs, peekBlob, storeBlob }   from '@/lib/store/blobCache';
 import type { ReviewDecision, ViewedState }  from '@/lib/store/prStore';
 import {
-	behindCounts, clearStores, detailedChecks, issueComments, mergeBases, prBotCounts, prChecks, prDetails, prFiles, prKey, prMergeability, prStats,
-	repoKey, repoLabels, reviewComments, reviewDecision, viewedState
+	behindCounts, clearStores, detailedChecks, issueComments, mergeBases, prBotCounts, prChecks, prDetails, prFiles, prKey, prMergeability,
+	prReviewProgress, prStats, repoKey, repoLabels, reviewComments, reviewDecision, viewedState
 } from '@/lib/store/prStore';
 
 import { dropSupersededRuns, isCancelledConclusion } from '../../../shared/checkRuns';
 
 // GraphQL field aliases let one request resolve many pull requests at once. 20 keeps a batch inside GitHub's
-// node-count budget while cutting the per-card request count by the same factor.
+// node-count budget while cutting the per-card request count by the same factor. Review progress takes 10, because
+// every entry lists files, which GitHub has to compute that pull request's diff for.
 const PER_PAGE                 = 100;
 const PR_CARD_BATCH_SIZE       = 20;
+const PROGRESS_BATCH_SIZE      = 10;
 const USER_NAME_BATCH_SIZE     = 50;
 const REVIEW_THREAD_LIMIT      = 50;
 const CHECK_CONTEXT_LIMIT      = 100;
@@ -79,11 +83,23 @@ const PINNED_PR_FRAGMENT = `
 	}
 `;
 
+/** Which files the signed-in user has marked viewed. Apart from the card query, so its slower diffs hold no card up. */
+const PR_REVIEW_PROGRESS_FRAGMENT = `
+	fragment PrCardFields on PullRequest {
+		changedFiles
+		files(first: 100) {
+			pageInfo { hasNextPage }
+			nodes { viewerViewedState }
+		}
+	}
+`;
+
 class GitHubAPI {
 
 	private token: string | null = null;
 	private user: any            = null;
 	private apiBase              = '/api/github';
+	private reviewProgressRun    = 0;
 	private graphqlUrl           = '/api/github/graphql';
 	private userNameCache        = new Map<string, string>();
 	private worktreePrCache      = new Map<string, any | null>();
@@ -512,6 +528,49 @@ class GitHubAPI {
 	}
 
 	/**
+	 * Re-read how much of each PR the signed-in user has marked viewed. Never answered from cache, because nothing
+	 * on a pull request moves when a file is marked. A newer run ends an older one, whose answers may predate the
+	 * marks the newer run was started to pick up. One batch failing does not cost the others theirs.
+	 */
+	async refreshReviewProgress(prs: any[]): Promise<void> {
+		const run            = ++this.reviewProgressRun;
+		let failure: unknown = null;
+
+		for (const batch of chunk(prs, PROGRESS_BATCH_SIZE)) {
+			try {
+				for (const { pr, node } of await this.fetchPullRequestNodes(batch, PR_REVIEW_PROGRESS_FRAGMENT)) {
+					// Partial responses are allowed, and a missing file list is not the same as nothing viewed.
+					if (!node.files) {
+						continue;
+					}
+					let states = (node.files.nodes ?? []).map((file: any) => file?.viewerViewedState);
+					if (node.files.pageInfo?.hasNextPage) {
+						const { owner, repo } = parseRepositoryUrl(pr.repository_url);
+						states                = Object.values((await this.readViewedState(owner, repo, pr.number)).viewedFiles);
+					}
+					if (run !== this.reviewProgressRun) {
+						return;
+					}
+					prReviewProgress.set(cardKey(pr.id), { viewed : countViewed(states), total : node.changedFiles ?? 0 });
+				}
+			}
+			catch (error: any) {
+				failure = error;
+				if (error.status === 401 || error.rateLimitReset !== undefined) {
+					break;
+				}
+			}
+			if (run !== this.reviewProgressRun) {
+				return;
+			}
+		}
+
+		if (failure) {
+			throw failure;
+		}
+	}
+
+	/**
 	 * Re-read only the check rollup for the given PRs, bypassing the cache. Used by dashboard polling, which
 	 * needs a much cheaper query than the full card payload. Resolves to true when any summary actually moved,
 	 * so the caller can back its polling interval off while nothing is changing.
@@ -625,6 +684,10 @@ class GitHubAPI {
 		return prChecks.peek(cardKey(prId))?.data ?? null;
 	}
 
+	getReviewProgress(prId: number): ReviewProgress | null {
+		return prReviewProgress.peek(cardKey(prId))?.data ?? null;
+	}
+
 	/** Resolve display names for PR authors. One aliased GraphQL request replaces one REST call per login. */
 	async fetchUserFirstNames(logins: string[]) {
 		const unique = [ ...new Set(logins) ].filter(login => login && !this.userNameCache.has(login));
@@ -662,6 +725,7 @@ class GitHubAPI {
 				mergeability : prMergeability.peek(key)?.data,
 				checks       : prChecks.peek(key)?.data,
 				botCounts    : prBotCounts.peek(key)?.data,
+				progress     : prReviewProgress.peek(key)?.data,
 			};
 			const login = pr.user?.login;
 			if (login && this.userNameCache.has(login)) {
@@ -689,6 +753,9 @@ class GitHubAPI {
 			}
 			if (card.botCounts && !prBotCounts.peek(key)) {
 				prBotCounts.set(key, card.botCounts, meta);
+			}
+			if (card.progress && !prReviewProgress.peek(key)) {
+				prReviewProgress.set(key, card.progress);
 			}
 		}
 		for (const [ login, firstName ] of Object.entries(snapshot.firstNames)) {
@@ -2046,6 +2113,7 @@ export interface CardDataSnapshot {
 		mergeability?: PRMergeability;
 		checks?: ChecksSummary;
 		botCounts?: BotCounts;
+		progress?: ReviewProgress;
 	}>;
 	firstNames: Record<string, string>;
 }

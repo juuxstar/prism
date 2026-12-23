@@ -12,15 +12,12 @@
 			<span class="pr-detail-tab-count">{{ changedFilesCount }}</span>
 		</button>
 	</div>
-	<span v-if="showReviewProgress" class="pr-detail-review-progress u-flex u-items-center u-gap-2 u-ml-3 u-whitespace-nowrap" :class="reviewProgressStateClass">
-		<span class="pr-detail-review-bar-track">
-			<span class="pr-detail-review-bar-fill" :style="reviewBarFillStyle"></span>
-		</span>
-		<span class="pr-detail-review-pct">{{ reviewPct }}%</span>
-	</span>
+	<review-progress-bar v-if="showReviewProgress" class="u-ml-3" :viewed="reviewedCount" :total="reviewTotal" />
 </template>
 
 <script setup lang="ts">
+import ReviewProgressBar from '@/components/pr/ReviewProgressBar.vue';
+
 import { computed } from 'vue';
 
 const props = defineProps<{
@@ -34,16 +31,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{ 'switch-tab': [tab: 'overview' | 'local-files' | 'pr-files'] }>();
 
-const reviewPct = computed(() => (!props.reviewTotal ? 0 : Math.min(100, Math.round((props.reviewedCount / props.reviewTotal) * 100))));
-
 /** Review progress covers the PR files, so it shows on the Overview tab as well but never on the Local Files tab. */
 const showReviewProgress = computed(() => Boolean(props.reviewTotal) && (props.activeTab === 'pr-files' || props.activeTab === 'overview'));
-
-const reviewProgressStateClass = computed(() => ({
-	complete : reviewPct.value >= 100,
-	partial  : reviewPct.value >= 50 && reviewPct.value < 100,
-	low      : reviewPct.value < 50,
-}));
-
-const reviewBarFillStyle = computed(() => ({ width : `${reviewPct.value}%` }));
 </script>

@@ -9,7 +9,7 @@ kanban-style board, and reviews them in a side-by-side diff viewer backed by an 
 
 - **GitHub Device Flow Authentication** — sign in via a one-time code, no callback URLs or client secrets
 - **PR Board** — To Review, Reviewing and Waiting on Checks columns side by side, plus a Drafts view
-- **Rich PR Details** — labels with colors, CI check squares, Cursor bot comment indicators, size dots, conflict badges
+- **Rich PR Details** — labels with colors, CI check squares, Cursor bot comment indicators, size dots, conflict badges, and the share of files you have marked viewed
 - **Drag-and-Drop** — reorder PRs within a column or move them between columns, remembered in this browser; Waiting on Checks adds the "ready to merge" label on GitHub, and leaving it removes the label
 - **Create PR** — create new PRs from recent branches directly in the dashboard
 - **Checks Polling** — automatically monitors pending CI checks and updates the cards as they finish
@@ -264,6 +264,7 @@ PRism/
         boardOrder.ts           Which column a PR is in, and how a drag reorders it
         pinnedPrs.ts            Pinned PR storage
         localViewedFiles.ts     Viewed-file state for the Local Files tab
+        reviewProgress.ts       Share of a PR's files marked viewed
         pendingReviewStorage.ts Unsubmitted review comments, keyed by head SHA
       components/
         screens/
@@ -276,6 +277,7 @@ PRism/
           PrBoard.vue           Board layout, PR categorization, drag-and-drop, worktrees
           PrColumn.vue          Reusable column with drag-and-drop support
           PrItem.vue            Single PR card with labels, checks, stats
+          ReviewProgressBar.vue Percentage of files viewed, on cards and the PR page
           PrFilesNavBar.vue     File picker, prev/next, and viewed controls
           PrDiffTable.vue       One side of a split diff
           DiffMinimap.vue       Whole-file change overview

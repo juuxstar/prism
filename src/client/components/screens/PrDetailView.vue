@@ -242,6 +242,7 @@ import { addForcedFilePair, loadForcedFilePairs, removeForcedFilePair } from '@/
 import { loadLocalViewedFiles, setLocalFileViewed }                     from '@/lib/localViewedFiles';
 import { loadPendingReview, savePendingReview } from '@/lib/pendingReviewStorage';
 import { isPinned, syncPinnedPr, togglePinnedPr }                       from '@/lib/pinnedPrs';
+import { countViewed }                          from '@/lib/reviewProgress';
 import { diffVersion, prDetails, prKey }        from '@/lib/store/prStore';
 import type { ResolvedScheme }                  from '@/lib/theme/colorScheme';
 import { getResolvedScheme, subscribeColorScheme }                      from '@/lib/theme/colorScheme';
@@ -443,7 +444,7 @@ export default class PrDetailView extends Vue {
 	}
 
 	get reviewedCount(): number {
-		return Object.values(this.viewedFiles).filter(s => s === 'VIEWED').length;
+		return countViewed(Object.values(this.viewedFiles));
 	}
 
 	/**
@@ -1388,56 +1389,6 @@ export default class PrDetailView extends Vue {
 	width: 20px;
 	height: 20px;
 	border-radius: 50%;
-}
-
-.pr-detail-review-bar-track {
-	width: 60px;
-	height: 6px;
-	border-radius: 3px;
-	background: var(--bg-tertiary);
-	overflow: hidden;
-}
-
-.pr-detail-review-bar-fill {
-	display: block;
-	height: 100%;
-	border-radius: 3px;
-	transition:
-		width 0.3s ease,
-		background 0.3s ease;
-}
-
-.pr-detail-review-pct {
-	font-size: 13px;
-	font-weight: 700;
-	min-width: 32px;
-}
-
-.pr-detail-review-progress.low {
-	.pr-detail-review-bar-fill {
-		background: var(--text-tertiary);
-	}
-	.pr-detail-review-pct {
-		color: var(--text-secondary);
-	}
-}
-
-.pr-detail-review-progress.partial {
-	.pr-detail-review-bar-fill {
-		background: var(--accent-orange);
-	}
-	.pr-detail-review-pct {
-		color: var(--accent-orange);
-	}
-}
-
-.pr-detail-review-progress.complete {
-	.pr-detail-review-bar-fill {
-		background: var(--accent-green);
-	}
-	.pr-detail-review-pct {
-		color: var(--accent-green);
-	}
 }
 
 .pr-trivial-viewed-btn {

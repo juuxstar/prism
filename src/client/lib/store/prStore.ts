@@ -1,7 +1,8 @@
 import type {
 	BotCounts, CheckRunDetail, ChecksSummary, IssueComment, PRFile, PRMergeability, PRStats, RepoLabel, ReviewComment
 } from '@/lib/api/githubClient';
-import { EntityStore } from '@/lib/store/entityStore';
+import type { ReviewProgress } from '@/lib/reviewProgress';
+import { EntityStore }         from '@/lib/store/entityStore';
 
 /**
  * PRism's entity store: one record per thing GitHub knows about, keyed by identity and stamped with the
@@ -41,10 +42,12 @@ export const prStats        = new EntityStore<PRStats>('prStats');
 export const prMergeability = new EntityStore<PRMergeability>('prMergeability');
 export const prBotCounts    = new EntityStore<BotCounts>('prBotCounts');
 export const prChecks       = new EntityStore<ChecksSummary>('prChecks');
+/** Unversioned: marking a file viewed does not touch `updated_at`, so every board refresh reads these again. */
+export const prReviewProgress = new EntityStore<ReviewProgress>('prReviewProgress');
 
 const ALL_STORES = [
 	prDetails, prFiles, reviewComments, issueComments, reviewDecision, viewedState, detailedChecks,
-	repoLabels, mergeBases, behindCounts, prStats, prMergeability, prBotCounts, prChecks,
+	repoLabels, mergeBases, behindCounts, prStats, prMergeability, prBotCounts, prChecks, prReviewProgress,
 ];
 
 /** Identity of a pull request across every collection that is keyed by one. */

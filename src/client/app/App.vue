@@ -96,6 +96,9 @@ const WorktreeDetailView = defineAsyncComponent(() => import('@/components/scree
 const CHECKS_POLL_BASE_MS = 30 * 1000;
 const CHECKS_POLL_MAX_MS  = 5 * 60 * 1000;
 
+/** Lets a file marked viewed just before leaving a PR's tab reach GitHub, and makes one read of focus and visibility. */
+const RETURN_TO_BOARD_DELAY_MS = 1000;
+
 /** Dashboard root — manages auth, data fetching, polling, and screen navigation. */
 @Component({ components : { PrDetailView, WorktreeDetailView } })
 export default class App extends Vue {
@@ -128,6 +131,7 @@ export default class App extends Vue {
 
 	private _rateLimitTimer: ReturnType<typeof setTimeout> | null = null;
 	private _checksTimer: ReturnType<typeof setTimeout> | null    = null;
+	private _progressTimer: ReturnType<typeof setTimeout> | null  = null;
 	private _checksPollDelay                                          = CHECKS_POLL_BASE_MS;
 	private _cardDataPending                                          = false;
 	private _worktreePrRequest                                        = 0;
@@ -180,6 +184,9 @@ export default class App extends Vue {
 	}
 
 	mounted() {
+		// PRs open in tabs or windows of their own, where files get marked viewed without this one hearing of it.
+		document.addEventListener('visibilitychange', this.onReturnToBoard);
+		window.addEventListener('focus', this.onReturnToBoard);
 		this.init();
 	}
 
@@ -197,6 +204,9 @@ export default class App extends Vue {
 	}
 
 	beforeUnmount() {
+		document.removeEventListener('visibilitychange', this.onReturnToBoard);
+		window.removeEventListener('focus', this.onReturnToBoard);
+		clearTimeout(this._progressTimer ?? undefined);
 		this.saveSnapshot();
 		this.stopChecksPolling();
 		this.stopGithubStatusPolling();
@@ -469,7 +479,33 @@ export default class App extends Vue {
 		});
 	}
 
+	/** How much of each PR has been marked viewed, on the boards that show it. */
+	private async refreshReviewProgress(): Promise<void> {
+		if (this.currentScreen !== 'pr' || this.currentTypeFilter === 'worktrees') {
+			return;
+		}
+		try {
+			await this.background.track(GitHubClient.refreshReviewProgress(this.getVisiblePRs()));
+		}
+		catch (error) {
+			this.handleAsyncError(error);
+		}
+		this.saveSnapshot();
+	}
+
+	/** Closing the slide-over refreshes the whole board, so there is nothing to do while one is open. */
+	onReturnToBoard() {
+		clearTimeout(this._progressTimer ?? undefined);
+		if (document.visibilityState !== 'visible' || this.selectedOverlayPr) {
+			return;
+		}
+		this._progressTimer = setTimeout(() => {
+			void this.refreshReviewProgress();
+		}, RETURN_TO_BOARD_DELAY_MS);
+	}
+
 	fetchAsyncData(): Promise<void> {
+		void this.refreshReviewProgress();
 		this._cardDataPending = true;
 		return this.background.track(GitHubClient.fetchPrCardData(this.getVisiblePRs()))
 			.then(() => {

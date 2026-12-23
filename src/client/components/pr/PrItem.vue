@@ -60,6 +60,7 @@
 					</template>
 				</div>
 				<div v-if="hasAsyncData" class="pr-status-row u-flex u-items-center u-gap-2-5 u-fs-13 u-text-tertiary u-mt-1">
+					<review-progress-bar v-if="reviewProgress?.total" :viewed="reviewProgress.viewed" :total="reviewProgress.total" />
 					<span
 						v-if="checks"
 						class="pr-checks u-inline-flex u-items-center u-gap-0-5"
@@ -115,6 +116,7 @@
 </template>
 
 <script lang="ts">
+import ReviewProgressBar            from '@/components/pr/ReviewProgressBar.vue';
 import type { GitWorkspaceStatus, PullRequestCheckoutState }         from '@/lib/api/gitCheckoutClient';
 import { checkoutStateForPr }       from '@/lib/api/gitCheckoutClient';
 import type { BotCounts, ChecksSummary, PRStats }                    from '@/lib/api/githubClient';
@@ -125,6 +127,7 @@ import { iconSvg }                  from '@/lib/icons';
 import { isPinned, togglePinnedPr } from '@/lib/pinnedPrs';
 import type { PrStack }             from '@/lib/prStacks';
 import { stackHover }               from '@/lib/prStacks';
+import type { ReviewProgress }      from '@/lib/reviewProgress';
 import { timeAgo }                  from '@/lib/utils';
 
 import { Component, Prop, Vue } from 'vue-facing-decorator';
@@ -138,7 +141,7 @@ const SIZE_LABELS: Record<string, number> = {
 };
 
 /** Individual PR card displaying title, labels, metadata, checks, stats, and size indicator. */
-@Component({ emits : [ 'open-pr' ] })
+@Component({ components : { ReviewProgressBar }, emits : [ 'open-pr' ] })
 export default class PrItem extends Vue {
 
 	@Prop({ required : true }) readonly pr!: any;
@@ -255,8 +258,12 @@ export default class PrItem extends Vue {
 		return GitHubClient.getChecks(this.pr.id);
 	}
 
+	get reviewProgress(): ReviewProgress | null {
+		return GitHubClient.getReviewProgress(this.pr.id);
+	}
+
 	get hasAsyncData(): boolean {
-		return this.checks !== null || this.botTotal > 0 || this.hasConflicts || Boolean(this.autoMerge);
+		return this.reviewProgress !== null || this.checks !== null || this.botTotal > 0 || this.hasConflicts || Boolean(this.autoMerge);
 	}
 
 	get checkoutState(): PullRequestCheckoutState | null {
