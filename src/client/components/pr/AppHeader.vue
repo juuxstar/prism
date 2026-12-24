@@ -3,10 +3,11 @@
 		<div class="header-left u-flex u-items-center u-gap-3 u-min-w-0 u-flex-1">
 			<img class="logo" src="/icons/prism.svg" alt="" width="36" height="36" />
 			<h1 class="title u-m-0 u-fs-18 u-fw-600 u-text-primary">PRism</h1>
-			<select class="repo-select u-fs-13 u-truncate u-ml-4" :value="currentRepo" @change="onRepoChange">
+			<select class="repo-select u-fs-13 u-truncate u-min-w-0 u-ml-4" :value="currentRepo" @change="onRepoChange">
 				<option value="">All repositories</option>
 				<option v-for="repo in repos" :key="repo" :value="repo">{{ repo }}</option>
 			</select>
+			<pr-number-search v-if="user" :prs="prs" :repos="repos" :current-repo="currentRepo" @open-pr="$emit('open-pr', $event)" @api-error="$emit('api-error', $event)" />
 		</div>
 		<!-- Sized to the switch alone, so the equal side columns centre it exactly, as the pull request view's tabs are. -->
 		<div class="header-center u-flex u-items-center u-justify-center">
@@ -32,18 +33,21 @@
 <script lang="ts">
 import HeaderRefreshButton from '@/components/pr/HeaderRefreshButton.vue';
 import PinnedPrBar         from '@/components/pr/PinnedPrBar.vue';
+import PrNumberSearch      from '@/components/pr/PrNumberSearch.vue';
 import SettingsPopup       from '@/components/pr/SettingsPopup.vue';
 
 import { Component, Prop, Vue } from 'vue-facing-decorator';
 
-/** Top navigation bar with repo selector, type filters, pinned PRs, refresh, and user info. */
+/** Top navigation bar with repo selector, search by PR number, type filters, pinned PRs, refresh, and user info. */
 @Component({
-	components : { HeaderRefreshButton, PinnedPrBar, SettingsPopup },
-	emits      : [ 'set-type-filter', 'set-repo', 'refresh', 'logout', 'open-pr' ],
+	components : { HeaderRefreshButton, PinnedPrBar, PrNumberSearch, SettingsPopup },
+	emits      : [ 'set-type-filter', 'set-repo', 'refresh', 'logout', 'open-pr', 'api-error' ],
 })
 export default class AppHeader extends Vue {
 
 	@Prop({ required : true }) readonly user!: Record<string, unknown> | null;
+	/** The board's PRs, for the search to answer from before GitHub does. */
+	@Prop({ required : true }) readonly prs!: any[];
 	@Prop({ required : true }) readonly repos!: string[];
 	@Prop({ required : true }) readonly currentRepo!: string;
 	@Prop({ required : true }) readonly currentTypeFilter!: string;
@@ -78,8 +82,8 @@ html[data-color-scheme="light"] .header {
 	background: #e4e7ec;
 }
 
-/* Below the board's single-column breakpoint the header runs past the viewport, and #app clips it. */
-@media (max-width: 820px) {
+/* Narrower than this the search squeezes the repository select away, and then the header runs past the viewport. */
+@media (max-width: 960px) {
 	.header {
 		flex-wrap: wrap;
 		gap: var(--u-2);

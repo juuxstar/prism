@@ -1,6 +1,7 @@
 <template>
 	<app-header
 		:user="user"
+		:prs="allPRs"
 		:repos="repos"
 		:current-repo="currentRepo"
 		:current-type-filter="currentTypeFilter"
@@ -11,6 +12,7 @@
 		@refresh="handleRefresh()"
 		@logout="handleLogout"
 		@open-pr="openPrOverlay"
+		@api-error="handleApiError"
 	/>
 	<github-status-banner
 		v-if="currentScreen === 'pr'"

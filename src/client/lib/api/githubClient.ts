@@ -1,4 +1,5 @@
 import type { StackLayer, StackLayerCommit } from '@/lib/api/gitCheckoutClient';
+import type { PrSearchResult }               from '@/lib/prSearch';
 import type { ReviewProgress }               from '@/lib/reviewProgress';
 import { countViewed }                       from '@/lib/reviewProgress';
 import type { BlobTarget }                   from '@/lib/store/blobCache';
@@ -18,6 +19,7 @@ const PER_PAGE                 = 100;
 const PR_CARD_BATCH_SIZE       = 20;
 const PROGRESS_BATCH_SIZE      = 10;
 const USER_NAME_BATCH_SIZE     = 50;
+const NUMBER_LOOKUP_BATCH_SIZE = 50;
 const REVIEW_THREAD_LIMIT      = 50;
 const CHECK_CONTEXT_LIMIT      = 100;
 const RECENT_BRANCH_LIMIT      = 30;
@@ -80,6 +82,16 @@ const PINNED_PR_FRAGMENT = `
 		title
 		merged
 		${CHECK_ROLLUP_SELECTION}
+	}
+`;
+
+/** What a search result shows. */
+const PR_SEARCH_FRAGMENT = `
+	fragment PrCardFields on PullRequest {
+		title
+		state
+		isDraft
+		updatedAt
 	}
 `;
 
@@ -416,6 +428,31 @@ class GitHubAPI {
 		const items = await this.searchPRs(`type:pr state:open repo:${repoFullName}`);
 		items.sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
 		return items;
+	}
+
+	/**
+	 * The pull request with this number in each of the repositories that has one, whatever its state. Search cannot
+	 * match on a number, so this asks every repository for it, many to a request.
+	 */
+	async findPullRequestsByNumber(repos: string[], number: number): Promise<PrSearchResult[]> {
+		const batches = await Promise.all(chunk(repos, NUMBER_LOOKUP_BATCH_SIZE).map(async batch => {
+			const targets = batch.map(fullName => ({ number, repository_url : `https://api.github.com/repos/${fullName}` }));
+			return this.fetchPullRequestNodes(targets, PR_SEARCH_FRAGMENT);
+		}));
+		return batches.flat().map(({ pr, node }) => ({
+			...parseRepositoryUrl(pr.repository_url),
+			number,
+			title     : node.title || '',
+			state     : pullRequestState(node),
+			updatedAt : node.updatedAt || '',
+		}));
+
+		function pullRequestState(node: any): PrSearchResult['state'] {
+			if (node.state === 'OPEN') {
+				return node.isDraft ? 'Draft' : 'Open';
+			}
+			return node.state === 'MERGED' ? 'Merged' : 'Closed';
+		}
 	}
 
 	/**
