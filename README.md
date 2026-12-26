@@ -32,6 +32,7 @@ kanban-style board, and reviews them in a side-by-side diff viewer backed by an 
 - **Minimap** — whole-file change overview; click or drag it to jump
 - **Word-level Highlighting** — intra-line diffs on paired changes, via a Myers shortest-edit-script
 - **Rendered Markdown Diff** — diff markdown as rendered blocks instead of source lines
+- **Rendered HTML Diff** — both versions of a page side by side, scrolling together, with the changes in the minimap
 - **Image and Media Diffs** — before/after panes for renderable media, rather than "binary file not shown"
 - **Find in File** — Cmd/Ctrl+F searches the open file and scrolls each hit into view, sideways on long lines too
 - **Inline Review Comments** — comment from the gutter, batch them into a pending review, submit when ready
@@ -255,6 +256,9 @@ PRism/
           myers.ts              Shortest-edit-script, shared by the word and block diffs
           wordDiff.ts           Intra-line word-level highlighting
           markdownBlocks.ts     Block-level diff of rendered markdown
+          pageAlignment.ts      Lines up two rendered HTML pages for scrolling and the minimap
+          htmlFrame.ts          Messages to and from the sandboxed frames of the HTML diff
+          htmlFrameBridge.js    Script placed in those frames to report layout and scrolling
           diffVirtualScroll.ts  Measured-height scroll geometry for the markdown diff
           fileSearch.ts         Find-in-file match collection and highlight painting
         theme/                  Color scheme, syntax theme, and diff display settings
@@ -282,6 +286,7 @@ PRism/
           PrDiffTable.vue       One side of a split diff
           DiffMinimap.vue       Whole-file change overview
           PrMarkdownDiff.vue    Rendered-markdown split diff
+          PrHtmlPreview.vue     Rendered-HTML split diff
           PrMediaViewer.vue     Before/after panes for images and other media
           PrFileSearchBar.vue   Find-in-file bar
           CommentPopover.vue    Inline review comment thread

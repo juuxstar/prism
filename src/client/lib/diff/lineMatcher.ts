@@ -221,7 +221,7 @@ function uniqueAnchors(oldLines: string[], newLines: string[], aLo: number, aHi:
 }
 
 /** Patience sorting: the longest subsequence of pairs (already ordered by old index) increasing in new index. */
-function longestIncreasingByNew(pairs: [number, number][]): [number, number][] {
+export function longestIncreasingByNew(pairs: [number, number][]): [number, number][] {
 	if (pairs.length <= 1) {
 		return pairs;
 	}
