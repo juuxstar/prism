@@ -18,7 +18,7 @@ import { Component, Prop, Vue } from 'vue-facing-decorator';
 
 /** The labelled refresh button every header puts directly to the right of its centred tabs. */
 @Component({ emits : [ 'refresh' ] })
-export default class HeaderRefreshButton extends Vue {
+class HeaderRefreshButton extends Vue {
 
 	/** A refresh the user asked for: the button reads "Refreshing" and waits for it. */
 	@Prop({ required : true }) readonly refreshing!: boolean;
@@ -35,6 +35,8 @@ export default class HeaderRefreshButton extends Vue {
 	}
 
 }
+
+export default HeaderRefreshButton;
 </script>
 
 <style>

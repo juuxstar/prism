@@ -100,7 +100,7 @@ import { Component, Prop, Vue } from 'vue-facing-decorator';
  * Claude Code sessions run in it.
  */
 @Component({ components : { AgentSessionPane, HeaderRefreshButton }, emits : [ 'close', 'open-pr', 'checkout-status-changed' ] })
-export default class WorktreeDetailView extends Vue {
+class WorktreeDetailView extends Vue {
 
 	@Prop({ required : true }) readonly worktreePath!: string;
 	/** The dashboard's copy, used until this view has read its own. */
@@ -121,7 +121,7 @@ export default class WorktreeDetailView extends Vue {
 
 	_loadFilesPromise: Promise<void> | null    = null;
 	_onDocumentVisibility: (() => void) | null = null;
-	_originalTitle                             = '';
+	_originalTitle = '';
 
 	get status(): GitWorkspaceStatus | null {
 		return this.ownStatus || this.checkoutStatus;
@@ -266,6 +266,8 @@ export default class WorktreeDetailView extends Vue {
 	}
 
 }
+
+export default WorktreeDetailView;
 </script>
 
 <style>

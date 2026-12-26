@@ -77,7 +77,7 @@ const FALLBACK_LINE_HEIGHT = 20;
  * rather than a line count.
  */
 @Component({ components : { DiffMinimap } })
-export default class PrMarkdownDiff extends Vue {
+class PrMarkdownDiff extends Vue {
 
 	/** Base-side markdown source; null for an added file. */
 	@Prop({ default : null }) readonly leftSource!: string | null;
@@ -316,6 +316,8 @@ export default class PrMarkdownDiff extends Vue {
 	}
 
 }
+
+export default PrMarkdownDiff;
 
 function buildRow(block: MarkdownBlock, pair: MarkdownBlockPair, pairIndex: number): MarkdownRow {
 	return {

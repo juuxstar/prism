@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM node:24-alpine AS build
+FROM node:26-alpine AS build
 
 WORKDIR /app
 
@@ -13,7 +13,7 @@ RUN npm ci
 COPY . .
 RUN npx vite build && npx tsc -p src/server/tsconfig.json
 
-FROM node:24-alpine AS production
+FROM node:26-alpine AS production
 
 ENV NODE_ENV=production
 ENV PORT=3002

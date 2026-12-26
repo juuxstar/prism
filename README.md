@@ -212,7 +212,7 @@ PRism/
   Dockerfile
   package.json
   npmStart.mts                  `npm start <command>`: every command this project has
-  .npmrc                        Lets npm 12 install the git-hosted lint config
+  .npmrc                        Lets npm 12 install the git-hosted lint config and the tarball-hosted route decorators
   docker-compose.yml            Runs PRism behind the shared web-proxy network
   docker-compose.dev.yml        Same proxy URL with Vite hot reload in development
   scripts/

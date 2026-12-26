@@ -14,7 +14,7 @@ import { Component, Vue } from 'vue-facing-decorator';
 
 /** App-wide light / dark / system (follow OS) appearance. */
 @Component
-export default class AppearanceSelect extends Vue {
+class AppearanceSelect extends Vue {
 
 	appearance: Appearance              = getAppearance();
 	private _unsub: (() => void) | null = null;
@@ -38,6 +38,8 @@ export default class AppearanceSelect extends Vue {
 	}
 
 }
+
+export default AppearanceSelect;
 </script>
 
 <style>

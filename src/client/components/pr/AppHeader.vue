@@ -43,7 +43,7 @@ import { Component, Prop, Vue } from 'vue-facing-decorator';
 	components : { HeaderRefreshButton, PinnedPrBar, PrNumberSearch, SettingsPopup },
 	emits      : [ 'set-type-filter', 'set-repo', 'refresh', 'logout', 'open-pr', 'api-error' ],
 })
-export default class AppHeader extends Vue {
+class AppHeader extends Vue {
 
 	@Prop({ required : true }) readonly user!: Record<string, unknown> | null;
 	/** The board's PRs, for the search to answer from before GitHub does. */
@@ -70,6 +70,8 @@ export default class AppHeader extends Vue {
 	}
 
 }
+
+export default AppHeader;
 </script>
 
 <style>

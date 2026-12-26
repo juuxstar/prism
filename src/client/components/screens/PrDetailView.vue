@@ -266,7 +266,7 @@ type PrDetailTab = 'overview' | 'local-files' | 'pr-files';
 	},
 	emits : [ 'update:fileIndex', 'close', 'logout', 'open-pr' ],
 })
-export default class PrDetailView extends Vue {
+class PrDetailView extends Vue {
 
 	/** Line break matches prior `data-tooltip` &#10; for multi-line has-tooltip text. */
 	readonly trivialViewedBtnTooltip = 'Mark unviewed files whose changes are only whitespace, formatting or import statements as viewed on GitHub.\nConservative: any other change to a file keeps it for review. Greyed out when no unviewed file qualifies.';
@@ -281,7 +281,7 @@ export default class PrDetailView extends Vue {
 	localFiles: PRFile[]                     = [];
 	localViewedFiles: Record<string, string> = {};
 	/** Deletion/addition pairs the reader told PRism to compare, whatever its own detection concluded. */
-	forcedFilePairs: ForcedFilePair[]        = [];
+	forcedFilePairs: ForcedFilePair[] = [];
 	/** Why the last pairing the reader asked for could not be built; shown above the diff until dismissed. */
 	filePairError          = '';
 	loading                = true;
@@ -297,7 +297,7 @@ export default class PrDetailView extends Vue {
 	viewedFiles: Record<string, string>                        = {};
 	pendingComments: PendingComment[]                          = [];
 	/** Notes for Claude not sent yet; kept per pull request, not per head commit, since Claude's own commits move it. */
-	claudeNotes: ClaudeNoteDraft[]                             = [];
+	claudeNotes: ClaudeNoteDraft[] = [];
 	/** The file last shown on the PR Files tab, or -1 before it reports one. */
 	prFilesIndex     = -1;
 	prNodeId         = '';
@@ -306,24 +306,24 @@ export default class PrDetailView extends Vue {
 	/** Files whose changes `findTrivialFiles` found skippable, by path, for the current file list. */
 	trivialFiles: Record<string, TrivialReason> = {};
 	/** True while the current file list is being checked, so the button shows it is still counting. */
-	scanningTrivialFiles                        = false;
-	trivialViewedConfirmOpen                    = false;
-	trivialViewedConfirmError                   = '';
-	markingTrivialViewed                        = false;
-	checkoutStatus: GitWorkspaceStatus | null   = null;
-	refreshing                                                 = false;
+	scanningTrivialFiles                      = false;
+	trivialViewedConfirmOpen                  = false;
+	trivialViewedConfirmError                 = '';
+	markingTrivialViewed                      = false;
+	checkoutStatus: GitWorkspaceStatus | null = null;
+	refreshing = false;
 	/** Re-reads the view starts on its own, which spin the Refresh button without claiming it. */
-	background                                                 = new BackgroundActivity();
+	background = new BackgroundActivity();
 	/** When set while the PR Files tab is shown, selects the diff file and focuses the comment thread there. Cleared after the tab handles it. */
 	pendingThreadFocus: null | { path: string; line: number; side: 'LEFT' | 'RIGHT'; nonce: number } = null;
 
 	_unsubColorScheme: (() => void) | null     = null;
 	_onDocumentVisibility: (() => void) | null = null;
-	_originalTitle                             = '';
+	_originalTitle = '';
 	/** GitHub's own file list, before PRism merges renamed pairs into it. */
-	_rawPrFiles: PRFile[]                        = [];
+	_rawPrFiles: PRFile[] = [];
 	/** Commit the pull request's diff is computed against; empty until resolved, and `base.sha` if it cannot be. */
-	mergeBaseSha                                 = '';
+	mergeBaseSha = '';
 	_mergeBaseShaPromise: Promise<string> | null  = null;
 	_loadFilesPromise: Promise<void> | null       = null;
 	_loadLocalFilesPromise: Promise<void> | null  = null;
@@ -608,8 +608,8 @@ export default class PrDetailView extends Vue {
 	}
 
 	/** Always mounted while the pull request is shown, so the view can hand it the re-reads it takes part in. */
-	private overviewTab(): PrOverviewTab | undefined {
-		return this.$refs.overviewTab as PrOverviewTab | undefined;
+	private overviewTab(): InstanceType<typeof PrOverviewTab> | undefined {
+		return this.$refs.overviewTab as InstanceType<typeof PrOverviewTab> | undefined;
 	}
 
 	/** Pick up merges or other GitHub-side updates when returning to this tab. */
@@ -1323,6 +1323,8 @@ export default class PrDetailView extends Vue {
 	}
 
 }
+
+export default PrDetailView;
 </script>
 
 <style>

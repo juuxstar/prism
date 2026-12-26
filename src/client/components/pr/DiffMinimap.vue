@@ -27,7 +27,7 @@ function minimapLineColors(): Record<string, string> {
 }
 
 @Component({ emits : [ 'scroll-to' ] })
-export default class DiffMinimap extends Vue {
+class DiffMinimap extends Vue {
 
 	/** Fallback single-column source when both `leftLines` and `rightLines` are empty. */
 	@Prop({ default : () => [] }) readonly lines!: MinimapLine[];
@@ -252,6 +252,8 @@ export default class DiffMinimap extends Vue {
 	}
 
 }
+
+export default DiffMinimap;
 </script>
 
 <style>

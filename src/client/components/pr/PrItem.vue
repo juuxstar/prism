@@ -142,7 +142,7 @@ const SIZE_LABELS: Record<string, number> = {
 
 /** Individual PR card displaying title, labels, metadata, checks, stats, and size indicator. */
 @Component({ components : { ReviewProgressBar }, emits : [ 'open-pr' ] })
-export default class PrItem extends Vue {
+class PrItem extends Vue {
 
 	@Prop({ required : true }) readonly pr!: any;
 	@Prop({ default : () => new Set<string>() }) readonly hiddenLabels!: Set<string>;
@@ -351,6 +351,8 @@ export default class PrItem extends Vue {
 	}
 
 }
+
+export default PrItem;
 </script>
 
 <style>

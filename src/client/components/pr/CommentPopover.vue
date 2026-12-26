@@ -152,7 +152,7 @@ interface CommentThread {
 @Component({
 	emits : [ 'close', 'add-pending', 'remove-pending', 'edit-pending', 'comments-updated', 'add-claude-note', 'edit-claude-note', 'remove-claude-note' ],
 })
-export default class CommentPopover extends Vue {
+class CommentPopover extends Vue {
 
 	@Prop({ default : null }) readonly thread!: CommentThread | null;
 	@Prop({ default : null }) readonly pendingComment!: PendingComment | null;
@@ -404,6 +404,8 @@ export default class CommentPopover extends Vue {
 	}
 
 }
+
+export default CommentPopover;
 </script>
 
 <style>

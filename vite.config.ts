@@ -5,14 +5,14 @@ import { defineConfig } from 'vite';
 const devOrigin = process.env.VITE_DEV_ORIGIN;
 
 export default defineConfig({
-	root  : resolve(__dirname, 'src/client'),
+	root  : resolve(import.meta.dirname, 'src/client'),
 	build : {
-		outDir      : resolve(__dirname, 'dist'),
+		outDir      : resolve(import.meta.dirname, 'dist'),
 		emptyOutDir : true,
 	},
 	plugins : [ vue() ],
 	resolve : {
-		alias : { '@' : resolve(__dirname, 'src/client') },
+		alias : { '@' : resolve(import.meta.dirname, 'src/client') },
 	},
 	server : {
 		host       : '0.0.0.0',

@@ -64,7 +64,7 @@ import { Component, Prop, Vue } from 'vue-facing-decorator';
 
 /** Header user menu for app display settings and sign out. */
 @Component({ emits : [ 'logout' ] })
-export default class SettingsPopup extends Vue {
+class SettingsPopup extends Vue {
 
 	@Prop({ required : true }) readonly user!: { login: string; avatar_url?: string } | null;
 
@@ -177,6 +177,8 @@ export default class SettingsPopup extends Vue {
 	}
 
 }
+
+export default SettingsPopup;
 </script>
 
 <style>

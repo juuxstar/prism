@@ -73,7 +73,7 @@ const STICK_TO_BOTTOM_PX = 48;
  * the newest session until one is picked, so starting a new session in the Claude app brings it up here.
  */
 @Component
-export default class AgentSessionPane extends Vue {
+class AgentSessionPane extends Vue {
 
 	@Prop({ required : true }) readonly worktreePath!: string;
 
@@ -86,7 +86,7 @@ export default class AgentSessionPane extends Vue {
 	omittedCount = 0;
 	updatedAt    = '';
 	connection: 'connecting' | 'live' | 'retrying' = 'connecting';
-	now                                            = Date.now();
+	now = Date.now();
 
 	_pickedByUser                       = false;
 	_stopFollowing: (() => void) | null = null;
@@ -260,6 +260,8 @@ export default class AgentSessionPane extends Vue {
 	}
 
 }
+
+export default AgentSessionPane;
 </script>
 
 <style>

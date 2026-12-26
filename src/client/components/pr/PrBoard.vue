@@ -197,7 +197,7 @@ const WORKTREE_SKELETON_ROWS = [
 @Component({
 	emits : [ 'create-pr', 'api-error', 'show-error', 'prs-changed', 'open-pr', 'open-worktree', 'checkout-status-changed' ],
 })
-export default class PrBoard extends Vue {
+class PrBoard extends Vue {
 
 	@Prop({ required : true }) readonly allPrs!: any[];
 	@Prop({ required : true }) readonly currentTypeFilter!: string;
@@ -433,6 +433,8 @@ export default class PrBoard extends Vue {
 	}
 
 }
+
+export default PrBoard;
 
 function relativeWorktreePath(path: string, workspaceDir: string): string {
 	const prefix = `${workspaceDir.replace(/\/+$/, '')}/`;

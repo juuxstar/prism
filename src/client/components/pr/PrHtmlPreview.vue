@@ -19,7 +19,7 @@
 				:viewport-height="alignment.viewport"
 				:scroll-top="scrollTop"
 				:total-content-height="alignment.height"
-				@scroll-to="fraction => alignment && scrollTo(fraction * maxScroll(alignment))"
+				@scroll-to="(fraction : number) => alignment && scrollTo(fraction * maxScroll(alignment))"
 				@wheel.prevent="(event : WheelEvent) => scrollTo(scrollTop + event.deltaY)"
 			/>
 		</template>

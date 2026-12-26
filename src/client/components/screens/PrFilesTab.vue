@@ -281,7 +281,7 @@ export type PrFileContentLoader = (file: PRFile) => Promise<PrFileContent>;
 	components : { DiffMinimap, PrDiffTable, PrFileSearchBar, PrFilesNavBar, PrHtmlPreview, PrMarkdownDiff, PrMediaViewer },
 	emits      : [ 'update:fileIndex', 'update:viewed', 'all-viewed', 'add-pending', 'remove-pending', 'edit-pending', 'thread-focus-handled', 'pair-files', 'unpair-files', 'dismiss-pair-error', 'add-claude-note', 'edit-claude-note', 'remove-claude-note' ],
 })
-export default class PrFilesTab extends Vue {
+class PrFilesTab extends Vue {
 
 	@Prop({ required : true }) readonly files!: PRFile[];
 	@Prop({ required : true }) readonly filesLoading!: boolean;
@@ -322,9 +322,9 @@ export default class PrFilesTab extends Vue {
 	 * The view chosen for each kind of file that renders, sticky across files so a reviewer reading a set of docs stays
 	 * in whichever view they chose. Markdown starts rendered; HTML starts as source, since its page can be most of it.
 	 */
-	renderChoice                       = { markdown : true, html : false };
+	renderChoice = { markdown : true, html : false };
 
-	searchOpen           = false;
+	searchOpen = false;
 	/** Kept when the bar closes, so re-opening offers the last query the way a browser's find does. */
 	searchQuery          = '';
 	searchMatchCase      = false;
@@ -335,12 +335,12 @@ export default class PrFilesTab extends Vue {
 	searchInvalidPattern = false;
 	searchTruncated      = false;
 	/** Typing has outrun the last search — the counts on screen describe an older query. */
-	searchPending        = false;
+	searchPending = false;
 
 	activeComment: ActiveComment | null = null;
 	/** The last line number clicked without Shift, which a shift-click extends into a range. */
 	private _rangeAnchor: { path: string; side: 'LEFT' | 'RIGHT'; line: number } | null = null;
-	private _selectedRows: HTMLElement[]                                               = [];
+	private _selectedRows: HTMLElement[] = [];
 
 	/**
 	 * Diffs already assembled for this tab, keyed by the commits they were read at. The key is what makes the
@@ -1764,6 +1764,9 @@ export default class PrFilesTab extends Vue {
 	}
 
 }
+
+export default PrFilesTab;
+
 interface ActiveComment {
 	path: string;
 	/** The last line of the selection; GitHub comments and the gutter dot sit here. */

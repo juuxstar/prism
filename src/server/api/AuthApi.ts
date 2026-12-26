@@ -23,7 +23,7 @@ export class AuthApi extends DecoratedRouter {
 
 	@Post('/poll-token')
 	async pollToken(req: Request, res: Response) {
-		const deviceCode = (req.body as { device_code?: string }).device_code;
+		const deviceCode = (req.body as { device_code?: string } | undefined)?.device_code;
 		res.json(await fetchGithubAuth(TOKEN_URL, {
 			client_id   : CLIENT_ID,
 			device_code : deviceCode,

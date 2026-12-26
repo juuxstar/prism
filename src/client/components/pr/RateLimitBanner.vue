@@ -11,12 +11,14 @@ import { Component, Prop, Vue } from 'vue-facing-decorator';
 
 /** Dismissible warning banner shown when the GitHub API rate limit is exceeded. */
 @Component({ emits : [ 'dismiss' ] })
-export default class RateLimitBanner extends Vue {
+class RateLimitBanner extends Vue {
 
 	@Prop({ required : true }) readonly visible!: boolean;
 	@Prop({ required : true }) readonly message!: string;
 
 }
+
+export default RateLimitBanner;
 </script>
 
 <style>

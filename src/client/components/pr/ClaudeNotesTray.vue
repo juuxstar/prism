@@ -107,7 +107,7 @@ import { Component, Prop, Vue, Watch } from 'vue-facing-decorator';
  * the sent group too, to show Claude at work on the trigger and refresh the PR once it is done.
  */
 @Component({ emits : [ 'add-note', 'edit-note', 'remove-note', 'clear-notes', 'group-finished', 'show-overview' ] })
-export default class ClaudeNotesTray extends Vue {
+class ClaudeNotesTray extends Vue {
 
 	@Prop({ required : true }) readonly notes!: ClaudeNoteDraft[];
 	@Prop({ required : true }) readonly prNumber!: number;
@@ -264,6 +264,8 @@ export default class ClaudeNotesTray extends Vue {
 	}
 
 }
+
+export default ClaudeNotesTray;
 
 </script>
 

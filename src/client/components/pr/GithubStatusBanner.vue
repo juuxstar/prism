@@ -23,7 +23,7 @@ import { Component, Prop, Vue } from 'vue-facing-decorator';
 
 /** Notice when GitHub.com reports issues affecting PRs, API, or git (public status page). */
 @Component({ emits : [ 'dismiss' ] })
-export default class GithubStatusBanner extends Vue {
+class GithubStatusBanner extends Vue {
 
 	@Prop({ required : true }) readonly visible!: boolean;
 	@Prop({ required : true }) readonly message!: string;
@@ -34,6 +34,8 @@ export default class GithubStatusBanner extends Vue {
 	}
 
 }
+
+export default GithubStatusBanner;
 </script>
 
 <style>

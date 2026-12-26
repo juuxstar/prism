@@ -27,7 +27,7 @@ interface BranchEntry {
 
 /** Lists recent branches and lets the user create a new PR from each one. */
 @Component({ emits : [ 'create-pr' ] })
-export default class CreatePrSection extends Vue {
+class CreatePrSection extends Vue {
 
 	@Prop({ required : true }) readonly branches!: BranchEntry[];
 
@@ -58,6 +58,8 @@ export default class CreatePrSection extends Vue {
 	}
 
 }
+
+export default CreatePrSection;
 </script>
 
 <style>

@@ -13,9 +13,8 @@
 		"noEmit": true,
 		"experimentalDecorators": true,
 		"useDefineForClassFields": false,
-		"baseUrl": ".",
 		"paths": {
-			"@/*": ["src/client/*"]
+			"@/*": ["./src/client/*"]
 		}
 	},
 	"include": ["src/client/**/*.ts", "src/shared/**/*.ts", "src/client/**/*.vue", "vite.config.ts"],

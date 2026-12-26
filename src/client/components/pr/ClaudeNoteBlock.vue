@@ -41,7 +41,7 @@ import { Component, Prop, Vue } from 'vue-facing-decorator';
 
 /** One note for Claude on the Overview: a draft not sent yet, or a sent one with its status and Claude's reply. */
 @Component({ emits : [ 'open-note' ] })
-export default class ClaudeNoteBlock extends Vue {
+class ClaudeNoteBlock extends Vue {
 
 	@Prop({ required : true }) readonly note!: ClaudeNoteDraft | ClaudeNote;
 
@@ -89,6 +89,8 @@ export default class ClaudeNoteBlock extends Vue {
 	}
 
 }
+
+export default ClaudeNoteBlock;
 </script>
 
 <style>

@@ -71,17 +71,17 @@ const STATE_ICONS: Record<ChecksState, string> = {
 
 /** Header strip of pinned pull requests, each chip rolling its checks up to one status dot plus a hover summary. */
 @Component({ emits : [ 'open-pr' ] })
-export default class PinnedPrBar extends Vue {
+class PinnedPrBar extends Vue {
 
 	/** Which edge the hover panel hangs from; right-align it when the strip sits near the right of the header. */
 	@Prop({ default : 'left' }) readonly align!: 'left' | 'right';
 	openPopoverId: number | null = null;
 
 	private _pollTimer: ReturnType<typeof setTimeout> | null = null;
-	private _pollDelay                                       = POLL_BASE_MS;
-	private _onVisibilityChange: (() => void) | null         = null;
+	private _pollDelay = POLL_BASE_MS;
+	private _onVisibilityChange: (() => void) | null = null;
 	/** Claims each poll run: auto-unpinning restarts polling, and the superseded run must not schedule a tick. */
-	private _pollRequest                                     = 0;
+	private _pollRequest = 0;
 
 	get pins(): PinnedPr[] {
 		return pinnedPrs;
@@ -228,6 +228,8 @@ export default class PinnedPrBar extends Vue {
 	}
 
 }
+
+export default PinnedPrBar;
 
 interface CheckRow {
 	icon: string;

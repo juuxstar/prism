@@ -72,13 +72,17 @@ if (isDev) {
 }
 else if (existsSync(distDir)) {
 	app.use(express.static(distDir));
-	app.get('*', (_req, res) => {
+	app.get('/{*path}', (_req, res) => {
 		res.sendFile(resolve(distDir, 'index.html'));
 	});
 }
 
 const PORT   = parseInt(process.env.PORT || '3002', 10);
-const server = app.listen(PORT, () => {
+const server = app.listen(PORT, error => {
+	// Express 5 hands a failed listen (e.g. a port in use) to this callback instead of leaving it uncaught.
+	if (error) {
+		throw error;
+	}
 	const mode = isDev ? `development (proxying UI to ${viteDevServerUrl})` : 'production';
 	console.log(`Server listening on http://localhost:${PORT} [${mode}]`);
 });

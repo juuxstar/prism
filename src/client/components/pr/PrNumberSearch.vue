@@ -64,7 +64,7 @@ const LOOKUP_DELAY_MS = 300;
  * GitHub is asked for the exact number as well, which is what turns up merged and closed ones.
  */
 @Component({ emits : [ 'open-pr', 'api-error' ] })
-export default class PrNumberSearch extends Vue {
+class PrNumberSearch extends Vue {
 
 	@Prop({ required : true }) readonly prs!: any[];
 	@Prop({ required : true }) readonly repos!: string[];
@@ -82,9 +82,9 @@ export default class PrNumberSearch extends Vue {
 
 	private _lookupTimer: ReturnType<typeof setTimeout> | null = null;
 	/** Claims each lookup, so an answer for a number since typed over is dropped. */
-	private _lookupRequest                                     = 0;
+	private _lookupRequest = 0;
 	/** Enter came before GitHub's answer, which then opens the PR itself if it is the only one. */
-	private _openWhenFound                                     = false;
+	private _openWhenFound = false;
 
 	get number(): number | null {
 		return parsePrNumber(this.query);
@@ -214,6 +214,8 @@ export default class PrNumberSearch extends Vue {
 	}
 
 }
+
+export default PrNumberSearch;
 </script>
 
 <style>

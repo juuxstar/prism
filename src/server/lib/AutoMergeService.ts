@@ -27,7 +27,7 @@ export class AutoMergeService {
 	private entries                      = new Map<string, AutoMergeEntry>();
 	private authorization: string | null = null;
 	private loaded: Promise<void>;
-	private ticking                      = false;
+	private ticking = false;
 	private timer: ReturnType<typeof setInterval> | null = null;
 
 	private workspaceDir: string;

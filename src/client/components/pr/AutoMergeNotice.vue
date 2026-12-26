@@ -26,7 +26,7 @@ import { Component, Vue } from 'vue-facing-decorator';
  * nobody may be looking, so a PR that merged, or a stack it left needing a hand, has to be reported here.
  */
 @Component
-export default class AutoMergeNotice extends Vue {
+class AutoMergeNotice extends Vue {
 
 	get finished(): AutoMergeEntry[] {
 		return autoMergeState.entries.filter(entry => entry.state === 'merged' || entry.state === 'failed');
@@ -48,6 +48,8 @@ export default class AutoMergeNotice extends Vue {
 	}
 
 }
+
+export default AutoMergeNotice;
 </script>
 
 <style>

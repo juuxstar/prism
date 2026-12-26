@@ -103,7 +103,7 @@ const RETURN_TO_BOARD_DELAY_MS = 1000;
 
 /** Dashboard root — manages auth, data fetching, polling, and screen navigation. */
 @Component({ components : { PrDetailView, WorktreeDetailView } })
-export default class App extends Vue {
+class App extends Vue {
 
 	currentScreen                              = 'auth';
 	currentTypeFilter                          = 'ready';
@@ -119,7 +119,7 @@ export default class App extends Vue {
 	githubStatusVisible                        = false;
 	githubStatusMessage                        = '';
 	githubStatusLevel: GithubStatusBannerLevel = 'warning';
-	branches: any[]                           = [];
+	branches: any[] = [];
 	/** A full refresh is running; `refreshByUser` says whether the Refresh button asked for it. */
 	refreshing                                = false;
 	refreshByUser                             = false;
@@ -821,6 +821,8 @@ export default class App extends Vue {
 	}
 
 }
+
+export default App;
 
 /**
  * Search results carry no `head`/`base`, and card data only backfills them once its fetch lands. Until then a

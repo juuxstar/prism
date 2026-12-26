@@ -1,6 +1,5 @@
-import { config as lcb } from "@frontlobby/eslint-config-lcb";
+import { config as lcb, tsParser } from "@frontlobby/eslint-config-lcb";
 import pluginVue from "eslint-plugin-vue";
-import tseslint from "typescript-eslint";
 import globals from "globals";
 import vueEslintParser from "vue-eslint-parser";
 
@@ -20,7 +19,7 @@ export default [
 		languageOptions: {
 			parser: vueEslintParser,
 			parserOptions: {
-				parser: tseslint.parser,
+				parser: tsParser,
 				projectService,
 				extraFileExtensions: [".vue"],
 				tsconfigRootDir: import.meta.dirname,
@@ -30,7 +29,7 @@ export default [
 	{
 		files: ["src/client/**/*.ts"],
 		languageOptions: {
-			parser: tseslint.parser,
+			parser: tsParser,
 			parserOptions: {
 				projectService,
 				tsconfigRootDir: import.meta.dirname,
@@ -42,7 +41,7 @@ export default [
 		// and setting `project` alongside it is a parse error.
 		files: ["src/server/**/*.ts"],
 		languageOptions: {
-			parser: tseslint.parser,
+			parser: tsParser,
 			parserOptions: {
 				projectService,
 				tsconfigRootDir: import.meta.dirname,
@@ -53,7 +52,7 @@ export default [
 	{
 		files: ["vite.config.ts", "npmStart.mts"],
 		languageOptions: {
-			parser: tseslint.parser,
+			parser: tsParser,
 			parserOptions: {
 				projectService,
 				tsconfigRootDir: import.meta.dirname,
@@ -83,6 +82,17 @@ export default [
 		ignores: ["**/*.d.ts"],
 		rules: {
 			"@stylistic/function-call-argument-newline": ["error", "consistent"],
+		},
+	},
+
+	// Layout rules LCB added after 9.2. All of it is fixable with `npm start -- lint --fix`, but that rewrites ~2,000
+	// lines across most files, so they stay off until that can land as a commit of its own.
+	{
+		rules: {
+			"local-rules/class-fields-newline": "off",
+			"local-rules/interface-layout": "off",
+			"local-rules/multiline-statement-padding": "off",
+			"local-rules/no-void-return-type": "off",
 		},
 	},
 

@@ -71,7 +71,7 @@ import { Component, Prop, Vue } from 'vue-facing-decorator';
 
 /** Single column of PR items with a header, count badge, and drag-and-drop support. */
 @Component({ emits : [ 'drop', 'open-pr' ] })
-export default class PrColumn extends Vue {
+class PrColumn extends Vue {
 
 	@Prop({ required : true }) readonly title!: string;
 	@Prop({ required : true }) readonly prs!: any[];
@@ -171,6 +171,8 @@ export default class PrColumn extends Vue {
 	}
 
 }
+
+export default PrColumn;
 
 interface ColumnBlock {
 	key: string;

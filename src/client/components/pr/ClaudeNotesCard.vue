@@ -103,7 +103,7 @@ import ClaudeNoteBlock from './ClaudeNoteBlock.vue';
  * A finished group folds to its header so the comments get the room.
  */
 @Component({ components : { ClaudeNoteBlock }, emits : [ 'open-note', 'open-local-files', 'notes-sent' ] })
-export default class ClaudeNotesCard extends Vue {
+class ClaudeNotesCard extends Vue {
 
 	@Prop({ required : true }) readonly owner!: string;
 	@Prop({ required : true }) readonly repo!: string;
@@ -333,6 +333,8 @@ export default class ClaudeNotesCard extends Vue {
 	}
 
 }
+
+export default ClaudeNotesCard;
 
 function commits(count: number): string {
 	return `${count} ${count === 1 ? 'commit' : 'commits'}`;

@@ -13,11 +13,13 @@ import { Component, Prop, Vue } from 'vue-facing-decorator';
 
 /** Full-screen error display with a retry button. */
 @Component({ emits : [ 'retry' ] })
-export default class ErrorScreen extends Vue {
+class ErrorScreen extends Vue {
 
 	@Prop({ required : true }) readonly message!: string;
 
 }
+
+export default ErrorScreen;
 </script>
 
 <style>

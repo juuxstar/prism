@@ -38,7 +38,7 @@ import { Component, Prop, Vue } from 'vue-facing-decorator';
  * GitHub App device-flow screen showing the user code and a link to GitHub for authorization.
  */
 @Component({ emits : [ 'cancel' ] })
-export default class DeviceScreen extends Vue {
+class DeviceScreen extends Vue {
 
 	@Prop({ required : true }) readonly code!: string;
 	@Prop({ required : true }) readonly url!: string;
@@ -71,6 +71,8 @@ export default class DeviceScreen extends Vue {
 	}
 
 }
+
+export default DeviceScreen;
 </script>
 
 <style>

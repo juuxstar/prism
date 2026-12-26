@@ -688,7 +688,7 @@ interface TestFailureState {
 	components : { ClaudeNotesCard, PrCloseConfirmModal, PrDefaultBranchMergeConfirmModal, PrErrorModal, PrMergeConfirmModal, PrModalDialog },
 	emits      : [ 'open-review-in-files', 'open-local-files', 'claude-notes-sent', 'worktree-changed', 'pr-changed', 'merged', 'background-refresh' ],
 })
-export default class PrOverviewTab extends Vue {
+class PrOverviewTab extends Vue {
 
 	@Prop({ required : true }) readonly owner!: string;
 	@Prop({ required : true }) readonly repo!: string;
@@ -742,7 +742,7 @@ export default class PrOverviewTab extends Vue {
 	prStack: PullRequestStackInfo | null = null;
 	/** The open PR this one is stacked on, native stack or hand-made: it has to merge first. */
 	prBelow: { number: number; title: string } | null = null;
-	armingAutoMerge                           = false;
+	armingAutoMerge = false;
 	autoMergePreview: AutoMergePreview | null = null;
 	cancellingAutoMerge                       = false;
 	/** The open PRs stacked on this one, read when the merge dialog opens: they are rebased once it merges. */
@@ -2325,6 +2325,8 @@ export default class PrOverviewTab extends Vue {
 	}
 
 }
+
+export default PrOverviewTab;
 
 function delay(ms: number): Promise<void> {
 	return new Promise(resolve => setTimeout(resolve, ms));
