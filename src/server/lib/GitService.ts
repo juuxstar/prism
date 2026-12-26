@@ -3,10 +3,14 @@ import { readdir, readFile, stat }     from 'fs/promises';
 import { basename, relative, resolve } from 'path';
 import { promisify }                   from 'util';
 
-import { bufferToBase64, bufferToText }                            from './bufferUtils.js';
+import { mapWithLimit }                 from '../../shared/mapWithLimit.js';
+import { bufferToBase64, bufferToText } from './bufferUtils.js';
 import { BadGatewayError, BadRequestError, CheckoutConflictError } from './httpErrors.js';
 
 const execFileAsync = promisify(execFile);
+
+/** Checkouts inspected at once. Each one runs up to four Git commands side by side. */
+const INSPECT_CONCURRENCY = 4;
 
 /** Orders `worktree9` ahead of `worktree10` by comparing trailing digits as numbers rather than as text. */
 const labelCollator = new Intl.Collator(undefined, { numeric : true, sensitivity : 'base' });
@@ -97,14 +101,11 @@ export class GitService {
 			return { workspaceDir : workspacePath, mode : 'single', checkouts : [ direct ] };
 		}
 
-		const children                 = await readdir(workspacePath, { withFileTypes : true });
+		const children                 = (await readdir(workspacePath, { withFileTypes : true })).filter(child => child.isDirectory());
+		const inspected                = await mapWithLimit(children, INSPECT_CONCURRENCY, child => inspectCheckout(resolve(workspacePath, child.name), false, workspacePath));
 		const checkouts: GitCheckout[] = [];
 		const seen                     = new Set<string>();
-		for (const child of children) {
-			if (!child.isDirectory()) {
-				continue;
-			}
-			const checkout = await inspectCheckout(resolve(workspacePath, child.name), false, workspacePath);
+		for (const checkout of inspected) {
 			if (!checkout || seen.has(checkout.path)) {
 				continue;
 			}

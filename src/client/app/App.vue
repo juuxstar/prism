@@ -424,9 +424,8 @@ export default class App extends Vue {
 			// and a card whose pull request has not moved since the last read is not fetched again at all.
 			await this.fetchPRs(this.currentRepo);
 			void this.refreshCheckoutStatus();
-			await this.fetchAndRenderBranches();
 			this.refreshGithubStatus();
-			await this.fetchAsyncData();
+			await Promise.all([ this.fetchAndRenderBranches(), this.fetchAsyncData() ]);
 		}
 		catch (error: any) {
 			const handled = await this.handleApiError(error);

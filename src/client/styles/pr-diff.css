@@ -427,8 +427,13 @@ mark.wd-add {
 }
 
 .gutter-commentable {
-	position: relative;
 	cursor: pointer;
+}
+
+/* Only the rows that show a mark are positioned: on every row it gives the browser thousands of layers to repaint while scrolling. */
+.gutter-commentable:hover,
+.gutter-commentable.has-comment {
+	position: relative;
 }
 
 .gutter-add {
@@ -438,7 +443,7 @@ mark.wd-add {
 	transform: translateY(-50%);
 	width: 16px;
 	height: 16px;
-	display: flex;
+	display: none;
 	align-items: center;
 	justify-content: center;
 	border-radius: 50%;
@@ -447,13 +452,18 @@ mark.wd-add {
 	font-size: 12px;
 	font-weight: 700;
 	line-height: 1;
-	opacity: 0;
-	transition: opacity 0.1s ease;
 	pointer-events: none;
 }
 
 .gutter-commentable:hover .gutter-add {
-	opacity: 1;
+	display: flex;
+	animation: gutter-add-appear 0.1s ease;
+}
+
+@keyframes gutter-add-appear {
+	from {
+		opacity: 0;
+	}
 }
 
 @keyframes gutter-dot-pulse {

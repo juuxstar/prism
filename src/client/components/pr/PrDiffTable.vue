@@ -1,5 +1,5 @@
 <template>
-	<table class="pr-diff-table" :style="tableStyle">
+	<table class="pr-diff-table">
 		<tr
 			v-for="(line, i) in lines"
 			:key="i"
@@ -29,7 +29,6 @@ import type { DiffLine } from '@/lib/diff/prDiffTypes';
 const props = defineProps<{
 	lines: DiffLine[];
 	side: 'LEFT' | 'RIGHT';
-	tableStyle?: Record<string, string>;
 	hasAnyCommentAt: (lineNum: number | null, side: 'LEFT' | 'RIGHT') => boolean;
 	commentDotClass: (lineNum: number | null, side: 'LEFT' | 'RIGHT') => string;
 }>();

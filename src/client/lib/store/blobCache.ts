@@ -15,6 +15,9 @@ const MAX_BYTES = 50 * 1024 * 1024;
 const entries = new Map<string, string>();
 let heldBytes = 0;
 
+/** Reads still on their way, so that asking for a file twice at once downloads it once. */
+const inflight = new Map<string, Promise<string>>();
+
 export function peekBlob(target: BlobTarget): string | undefined {
 	const key   = blobKey(target);
 	const value = entries.get(key);
@@ -24,6 +27,30 @@ export function peekBlob(target: BlobTarget): string | undefined {
 	entries.delete(key);
 	entries.set(key, value);
 	return value;
+}
+
+/** Fetch a blob that is not held yet and store it, joining a read of the same blob that is already running. */
+export function loadBlob(target: BlobTarget, fetcher: () => Promise<string>): Promise<string> {
+	const key     = blobKey(target);
+	const pending = inflight.get(key);
+	if (pending) {
+		return pending;
+	}
+	const read = fetcher()
+		.then(content => {
+			// Signing out drops the running reads, and what they bring back must not land in the emptied cache.
+			if (inflight.get(key) === read) {
+				storeBlob(target, content);
+			}
+			return content;
+		})
+		.finally(() => {
+			if (inflight.get(key) === read) {
+				inflight.delete(key);
+			}
+		});
+	inflight.set(key, read);
+	return read;
 }
 
 export function storeBlob(target: BlobTarget, content: string): void {
@@ -41,6 +68,7 @@ export function storeBlob(target: BlobTarget, content: string): void {
 /** Only for signing out — the cache is otherwise self-invalidating, because its keys name commits. */
 export function clearBlobs(): void {
 	entries.clear();
+	inflight.clear();
 	heldBytes = 0;
 }
 

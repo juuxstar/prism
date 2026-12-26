@@ -117,14 +117,10 @@
 				<template v-else>
 					<div class="pr-diff-split" @wheel.prevent="onWheel">
 						<div class="pr-diff-panel pr-diff-panel-left u-flex-grow-1 u-min-w-0" ref="leftPanel">
-							<pr-diff-table
-								:lines="leftLines"
-								side="LEFT"
-								:table-style="{ transform : `translateY(-${leftScrollTop}px)` }"
-								:has-any-comment-at="hasAnyCommentAt"
-								:comment-dot-class="commentDotClass"
-								@gutter-click="onGutterClick"
-							/>
+							<!-- Scrolling moves this wrapper: a prop on the table would re-render every row of the file on each wheel event. -->
+							<div :style="{ transform : `translateY(-${leftScrollTop}px)` }">
+								<pr-diff-table :lines="leftLines" side="LEFT" :has-any-comment-at="hasAnyCommentAt" :comment-dot-class="commentDotClass" @gutter-click="onGutterClick" />
+							</div>
 						</div>
 						<div class="pr-diff-connector-col u-flex-shrink-0" ref="connectorCol">
 							<svg :width="48" :height="viewportHeight">
@@ -132,14 +128,9 @@
 							</svg>
 						</div>
 						<div class="pr-diff-panel pr-diff-panel-right u-flex-grow-1 u-min-w-0" ref="rightPanel">
-							<pr-diff-table
-								:lines="rightLines"
-								side="RIGHT"
-								:table-style="{ transform : `translateY(-${rightScrollTop}px)` }"
-								:has-any-comment-at="hasAnyCommentAt"
-								:comment-dot-class="commentDotClass"
-								@gutter-click="onGutterClick"
-							/>
+							<div :style="{ transform : `translateY(-${rightScrollTop}px)` }">
+								<pr-diff-table :lines="rightLines" side="RIGHT" :has-any-comment-at="hasAnyCommentAt" :comment-dot-class="commentDotClass" @gutter-click="onGutterClick" />
+							</div>
 						</div>
 						<diff-minimap
 							:left-lines="minimapLeftLines"
@@ -877,27 +868,26 @@ export default class PrFilesTab extends Vue {
 			return false;
 		}
 
+		// Let a pending scroll reach the DOM, so that the row is measured at the offset the state says it has.
+		await this.$nextTick();
+		const row = panelEl.querySelector(`tr[data-diff-line="${lineNum}"]`);
+		if (!row || !(row instanceof HTMLElement)) {
+			return false;
+		}
+		const rowRect   = row.getBoundingClientRect();
+		const panelRect = panelEl.getBoundingClientRect();
+		const scrolled  = side === 'LEFT' ? this.leftScrollTop : this.rightScrollTop;
+		// The scroll offset of this pane that puts the row on its centre line.
+		const target = rowRect.top + rowRect.height / 2 - (panelRect.top + panelRect.height / 2) + scrolled;
+
+		// The panes advance at different rates, so the virtual position is found by bisection over the resolver.
 		let lo = 0;
 		let hi = maxV;
-
 		for (let i = 0; i < 36; i++) {
 			const mid             = (lo + hi) / 2;
+			const { left, right } = resolveScroll(segments, mid);
+			const delta           = target - (side === 'LEFT' ? left : right);
 			this.virtualScrollTop = mid;
-			this.applyVirtualScroll();
-			await this.$nextTick();
-
-			await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-
-			const row = panelEl.querySelector(`tr[data-diff-line="${lineNum}"]`);
-			if (!row || !(row instanceof HTMLElement)) {
-				return false;
-			}
-
-			const rowRect     = row.getBoundingClientRect();
-			const panelRect   = panelEl.getBoundingClientRect();
-			const rowCenter   = rowRect.top + rowRect.height / 2;
-			const panelCenter = panelRect.top + panelRect.height / 2;
-			const delta       = rowCenter - panelCenter;
 
 			if (Math.abs(delta) <= 14 || hi - lo < this.lineHeight * 0.15) {
 				break;

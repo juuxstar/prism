@@ -3,7 +3,7 @@ import type { PrSearchResult }               from '@/lib/prSearch';
 import type { ReviewProgress }               from '@/lib/reviewProgress';
 import { countViewed }                       from '@/lib/reviewProgress';
 import type { BlobTarget }                   from '@/lib/store/blobCache';
-import { clearBlobs, peekBlob, storeBlob }   from '@/lib/store/blobCache';
+import { clearBlobs, loadBlob, peekBlob }    from '@/lib/store/blobCache';
 import type { ReviewDecision, ViewedState }  from '@/lib/store/prStore';
 import {
 	behindCounts, clearStores, detailedChecks, issueComments, mergeBases, prBotCounts, prChecks, prDetails, prFiles, prKey, prMergeability,
@@ -11,6 +11,7 @@ import {
 } from '@/lib/store/prStore';
 
 import { dropSupersededRuns, isCancelledConclusion } from '../../../shared/checkRuns';
+import { mapWithLimit }                              from '../../../shared/mapWithLimit';
 
 // GraphQL field aliases let one request resolve many pull requests at once. 20 keeps a batch inside GitHub's
 // node-count budget while cutting the per-card request count by the same factor. Review progress takes 10, because
@@ -26,6 +27,9 @@ const RECENT_BRANCH_LIMIT      = 30;
 const WORKTREE_PR_DETAIL_LIMIT = 5;
 const PROTECTED_BRANCH_NAMES   = new Set([ 'dev', 'main', 'master' ]);
 const CURSOR_BOT               = /^cursor\b/i;
+
+/** Batches sent at once. Low, because GitHub also limits how much work it does for one user at the same time. */
+const BATCH_CONCURRENCY = 3;
 
 /**
  * Fetch options for every read the entity store backs.
@@ -538,7 +542,7 @@ class GitHubAPI {
 			);
 		});
 
-		for (const batch of chunk(toFetch, PR_CARD_BATCH_SIZE)) {
+		await mapWithLimit(chunk(toFetch, PR_CARD_BATCH_SIZE), BATCH_CONCURRENCY, async batch => {
 			const nodes = await this.fetchPullRequestNodes(batch, PR_CARD_FRAGMENT);
 			for (const { pr, node } of nodes) {
 				const key  = cardKey(pr.id);
@@ -561,7 +565,7 @@ class GitHubAPI {
 					pr.base = base;
 				}
 			}
-		}
+		});
 	}
 
 	/**
@@ -573,7 +577,10 @@ class GitHubAPI {
 		const run            = ++this.reviewProgressRun;
 		let failure: unknown = null;
 
-		for (const batch of chunk(prs, PROGRESS_BATCH_SIZE)) {
+		await mapWithLimit(chunk(prs, PROGRESS_BATCH_SIZE), BATCH_CONCURRENCY, async batch => {
+			if (run !== this.reviewProgressRun) {
+				return;
+			}
 			try {
 				for (const { pr, node } of await this.fetchPullRequestNodes(batch, PR_REVIEW_PROGRESS_FRAGMENT)) {
 					// Partial responses are allowed, and a missing file list is not the same as nothing viewed.
@@ -592,17 +599,15 @@ class GitHubAPI {
 				}
 			}
 			catch (error: any) {
-				failure = error;
+				// Every later batch would fail the same way, so throwing stops the rest from being asked.
 				if (error.status === 401 || error.rateLimitReset !== undefined) {
-					break;
+					throw error;
 				}
+				failure = error;
 			}
-			if (run !== this.reviewProgressRun) {
-				return;
-			}
-		}
+		});
 
-		if (failure) {
+		if (failure && run === this.reviewProgressRun) {
 			throw failure;
 		}
 	}
@@ -1274,12 +1279,7 @@ class GitHubAPI {
 	 */
 	private async readBlob(target: BlobTarget, fetcher: () => Promise<string>): Promise<string> {
 		const held = peekBlob(target);
-		if (held !== undefined) {
-			return held;
-		}
-		const content = await fetcher();
-		storeBlob(target, content);
-		return content;
+		return held !== undefined ? held : loadBlob(target, fetcher);
 	}
 
 	/**
